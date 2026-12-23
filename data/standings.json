@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-12-22T12:54:38.684453+00:00",
+  "last_updated": "2026-12-23T12:35:33.357057+00:00",
   "season": 2026,
   "model_version": "2026-08-multiview-v2",
   "previous_games": [
@@ -62,7 +62,7 @@
     "first_half_complete": true,
     "second_half_started": true,
     "league_timezone": "America/Chicago",
-    "local_date": "2026-12-22"
+    "local_date": "2026-12-23"
   },
   "playoff_format": {
     "berths_per_division": 2,
