@@ -1,0 +1,37 @@
+name: Backtest Texas League Power models
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/backtest_power.py
+      - scripts/test_backtest_power.py
+      - .github/workflows/backtest-power.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: texas-league-standings
+  cancel-in-progress: false
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Test leakage and calibration safeguards
+        run: python scripts/test_backtest_power.py
+      - name: Historical model validation
+        run: python scripts/backtest_power.py
+      - name: Commit research results
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "Publish Phase 3 historical model validation"
+          file_pattern: research/phase3
