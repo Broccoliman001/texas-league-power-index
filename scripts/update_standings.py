@@ -2,7 +2,7 @@ import hashlib
 import json
 import math
 import random
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import requests
@@ -56,7 +56,9 @@ POWER_OWP_WEIGHT = 0.25
 RECENT_FULL_WEIGHT_GAMES = 18
 RECENT_MAX_GAMES = 30
 RECENT_WEIGHTING_VERSION = "2026-08-recent-linear-fade-v1"
-POWER_MODEL_VERSION = "2026-08-multiview-v2"
+POWER_MODEL_VERSION = "2027-multiview-v3"
+UNCHANGED_VIEW_MODEL_VERSION = "2026-08-multiview-v2"
+RECENT_POWER_WEIGHTS = {"diff": .60, "win_pct": .30, "owp": .10}
 OWP_EXCLUDE_HEAD_TO_HEAD = True
 RECENT_POWER_SMOOTHING_ENABLED = False
 
@@ -65,29 +67,30 @@ RECENT_POWER_SMOOTHING_ENABLED = False
 # signals from three views, translates comparative strength into game-level
 # win probabilities, then simulates the remaining regular-season schedule.
 PLAYOFF_FORECAST_ENABLED = True
-PLAYOFF_FORECAST_MODEL_VERSION = "2026-08-playoff-v3"
+PLAYOFF_FORECAST_MODEL_VERSION = "2027-calibrated-v1"
 PLAYOFF_FORECAST_SIMULATIONS = 100_000
 
 PLAYOFF_FORECAST_VIEW_WEIGHTS = {
-    "recent": 0.15,
-    "second_half": 0.70,
-    "overall": 0.15,
+    "recent": 0.50,
+    "overall": 0.50,
 }
+PLAYOFF_FORECAST_PRIOR_GAMES = 15
+PLAYOFF_FORECAST_HOME_LOGIT = 0.06305018673436173
+PLAYOFF_FORECAST_TRAINING_GAMES = 2060
+PLAYOFF_FORECAST_TRAINING_SEASONS = (2024, 2025, 2026)
 
 # Forecast strength is stored on a readable 0-100-ish scale centered on 50.
 # The actual matchup model uses the underlying standardized z-score.
 PLAYOFF_FORECAST_POINTS_PER_Z = 15.0
 
-# A one-standard-deviation forecast-strength advantage contributes 0.40 to the
-# Bradley-Terry/logistic matchup log-odds. This is deliberately conservative
-# and is marked as provisional in the output until historical backtesting can
-# calibrate it from out-of-sample Texas League results.
-PLAYOFF_FORECAST_LOGIT_PER_Z = 0.25
+# Chronological validation with revised Recent weights, then refit on
+# 2024-2026. See research/phase3/calibration-2027.json.
+PLAYOFF_FORECAST_LOGIT_PER_Z = 0.1783012232700975
 
 # Prevent a current-form rating from producing implausibly certain single-game
 # probabilities in a developmental league with substantial roster movement.
-PLAYOFF_FORECAST_MIN_GAME_WIN_PROB = 0.20
-PLAYOFF_FORECAST_MAX_GAME_WIN_PROB = 0.80
+PLAYOFF_FORECAST_MIN_GAME_WIN_PROB = 0.001
+PLAYOFF_FORECAST_MAX_GAME_WIN_PROB = 0.999
 
 # Home-field advantage is estimated from the current season's completed Texas
 # League games and shrunk toward .500 with this neutral prior.
@@ -346,34 +349,81 @@ def count_standings_teams(data):
     )
 
 
+# Published club schedule, including the official half boundary.
+# Future years use the league-specific StatsAPI calendar when available.
+VERIFIED_CALENDARS = {
+    2026: {"opening_day": "2026-04-02", "second_half_start": "2026-06-23",
+           "regular_season_end": "2026-09-13", "first_half_end": "2026-06-21",
+           "source": "https://www.mlb.com/milb/events/playoffs/procedures"},
+    2027: {"opening_day": "2027-04-02", "second_half_start": "2027-06-22",
+           "regular_season_end": "2027-09-12", "first_half_end": "2027-06-20",
+           "source": "https://www.mlb.com/milb/tulsa/news/drillers-announce-2027-schedule"},
+}
+
+
+def season_calendar(season):
+    if season in VERIFIED_CALENDARS:
+        return dict(VERIFIED_CALENDARS[season])
+    url = f"https://statsapi.mlb.com/api/v1/seasons/{season}?sportId={SPORT_ID}&leagueId={LEAGUE_ID}"
+    try:
+        response = requests.get(url, timeout=20)
+        response.raise_for_status()
+        rows = response.json().get("seasons", [])
+        candidates = set()
+        for row in rows:
+            if str(row.get("seasonId", row.get("season", ""))) != str(season):
+                continue
+            values = tuple(date.fromisoformat(row[k]).isoformat() for k in
+                           ("regularSeasonStartDate", "firstDate2ndHalf", "regularSeasonEndDate"))
+            if values[0] < values[1] < values[2] and all(v.startswith(str(season)) for v in values):
+                candidates.add(values)
+        if len(candidates) == 1:
+            opening, second, ending = candidates.pop()
+            return {"opening_day": opening, "second_half_start": second,
+                    "regular_season_end": ending,
+                    "first_half_end": (date.fromisoformat(second)-timedelta(days=1)).isoformat(),
+                    "source": url}
+    except Exception as exc:
+        print(f"Calendar unavailable for {season}: {exc}")
+    return None
+
+
 def resolve_season(today):
     candidate_seasons = [today.year, today.year - 1]
-
-    # Do not roll over to an empty preseason standings table. The prior
-    # completed season remains available until real results are recorded.
-
-    last_data = None
-
     for season in candidate_seasons:
-        data = fetch_standings(
-            season,
-            "regularSeason",
-            required=False,
-        )
-
-        last_data = data
-
-        if count_standings_teams(data) == 10 and any(
-            int(team.get("wins", 0) or 0) + int(team.get("losses", 0) or 0) > 0
-            for division in data.get("records", [])
-            for team in division.get("teamRecords", [])
-        ):
+        data = fetch_standings(season, "regularSeason", required=False)
+        if count_standings_teams(data) != 10:
+            continue
+        if any(int(team.get("wins", 0) or 0) + int(team.get("losses", 0) or 0) > 0
+               for division in data.get("records", [])
+               for team in division.get("teamRecords", [])):
             return season, data
+        # Publish neutral forecasts on Opening Day, but do not roll over
+        # during the preceding winter or accept a zeroed midseason feed.
+        calendar = season_calendar(season) if season == today.year else None
+        if calendar and calendar["opening_day"] <= today.isoformat() <= calendar["first_half_end"]:
+            previous = load_json_file(OUTPUT_PATH)
+            if previous.get("season") == season and any(t.get("games",0) > 0 for t in previous.get("teams",[])):
+                raise RuntimeError("Current standings unexpectedly reset to zero")
+            return season, data
+    raise RuntimeError(f"Could not locate valid Texas League standings for {candidate_seasons}")
 
-    raise RuntimeError(
-        "Could not locate regular-season Texas League standings for "
-        f"candidate seasons {candidate_seasons}. Last response: {last_data}"
-    )
+
+def resolve_active_half(today, calendar, regular, first, second, current):
+    active, method = detect_active_half(current, first, second)
+    if not calendar:
+        return active, method
+    day = today.isoformat()
+    if calendar["opening_day"] <= day < calendar["second_half_start"]:
+        if not total_team_games(regular):
+            return 1, "Opening Day calendar; no completed games"
+        if not first and not total_team_games(second):
+            return 1, "Calendar and regular-season standings; first-half feed unavailable"
+    if (day >= calendar["second_half_start"] and set(regular) == set(first) == set(second)
+            and total_team_games(first) > 0 and total_team_games(second) == 0
+            and records_match(regular, first)):
+        return 2, "Second-half calendar boundary; official second-half standings at zero"
+    return active, method
 
 
 def build_standings_lookup(data):
@@ -983,16 +1033,18 @@ def recent_weighting_config():
     }
 
 
+def power_weights_for_view(view_key):
+    if view_key == "recent":
+        return dict(RECENT_POWER_WEIGHTS)
+    return {"diff": POWER_DIFF_WEIGHT, "win_pct": POWER_WIN_PCT_WEIGHT, "owp": POWER_OWP_WEIGHT}
+
+
 def power_model_signature(view_key):
     smoothing = get_view_smoothing_config(view_key)
 
     signature = {
-        "model_version": POWER_MODEL_VERSION,
-        "weights": {
-            "diff": POWER_DIFF_WEIGHT,
-            "win_pct": POWER_WIN_PCT_WEIGHT,
-            "owp": POWER_OWP_WEIGHT,
-        },
+        "model_version": POWER_MODEL_VERSION if view_key == "recent" else UNCHANGED_VIEW_MODEL_VERSION,
+        "weights": power_weights_for_view(view_key),
         "owp": {
             "lower_bound": OWP_LOWER_BOUND,
             "upper_bound": OWP_UPPER_BOUND,
@@ -1038,7 +1090,7 @@ def snapshot_view_model_compatible(snapshot, view_key):
     if view_key == "recent":
         return False
 
-    return snapshot.get("model_version") == POWER_MODEL_VERSION
+    return snapshot.get("model_version") in (UNCHANGED_VIEW_MODEL_VERSION, POWER_MODEL_VERSION)
 
 
 # ---------------------------------------------------------------------------
@@ -2024,10 +2076,11 @@ def apply_power_index(
             OWP_UPPER_BOUND,
         )
 
+        weights = power_weights_for_view(view_key)
         raw_power_score = (
-            POWER_DIFF_WEIGHT * diff_score
-            + POWER_WIN_PCT_WEIGHT * actual_win_score
-            + POWER_OWP_WEIGHT * opponent_strength_score
+            weights["diff"] * diff_score
+            + weights["win_pct"] * actual_win_score
+            + weights["owp"] * opponent_strength_score
         )
 
         previous_team = previous_team_map.get(team["team"])
@@ -2300,6 +2353,51 @@ def fetch_remaining_regular_season_games(
     return remaining_games
 
 
+def active_half_schedule(remaining_games, completed_games, active_half, calendar):
+    if active_half not in (1, 2):
+        raise ValueError("Active half is unknown")
+    if active_half == 1 and not calendar:
+        raise ValueError("Verified first-half schedule boundary unavailable")
+    completed_ids = {game["game_pk"] for game in completed_games}
+    result = []
+    for game in remaining_games:
+        if game["game_pk"] in completed_ids:
+            continue
+        if calendar:
+            if active_half == 1 and game["game_date"] >= calendar["second_half_start"]:
+                continue
+            if active_half == 2 and game["game_date"] < calendar["second_half_start"]:
+                continue
+        result.append(game)
+    return result
+
+
+def validate_half_schedule(lookup, remaining, active_half, calendar, today, races):
+    if len(lookup) != 10:
+        return "Active-half standings are incomplete."
+    counts = {tid: 0 for tid in lookup}
+    seen = set()
+    for game in remaining:
+        pk = game["game_pk"]
+        a, h = game["away_team_id"], game["home_team_id"]
+        if pk in seen or a == h or a not in counts or h not in counts:
+            return "Active-half schedule contains an invalid or duplicate matchup."
+        seen.add(pk)
+        counts[a] += 1
+        counts[h] += 1
+    # The published Texas League schedule has 69 games per half. A modest
+    # tolerance allows cancellations; a grossly incomplete feed is not a
+    # completed season. Shortened future seasons require explicit review.
+    totals = {tid: row.get("games", 0) + counts[tid] for tid, row in lookup.items()}
+    if any(not 60 <= total <= 75 for total in totals.values()):
+        return "Active-half schedule totals are outside the expected 60–75 games per club."
+    if calendar and not remaining and any(r.get("race_status") == "ACTIVE" for r in races.values()):
+        ending = calendar["first_half_end"] if active_half == 1 else calendar["regular_season_end"]
+        if today.isoformat() < ending:
+            return "Remaining schedule is empty before the active half ends."
+    return None
+
+
 def build_remaining_schedule_fingerprint(remaining_games):
     payload = [
         {
@@ -2380,6 +2478,7 @@ def build_playoff_forecast_strengths(views):
         team_ids.update(values)
 
     strengths = {}
+    overall_games = {row["team_id"]: row.get("games", 0) for row in views.get("overall", {}).get("teams", [])}
 
     for team_id in team_ids:
         weighted_z = 0.0
@@ -2406,6 +2505,9 @@ def build_playoff_forecast_strengths(views):
         if weight_used > 0:
             weighted_z /= weight_used
 
+        sample_games = overall_games.get(team_id, 0)
+        confidence = sample_games / (sample_games + PLAYOFF_FORECAST_PRIOR_GAMES)
+        weighted_z *= confidence
         display_strength = (
             50.0
             + PLAYOFF_FORECAST_POINTS_PER_Z * weighted_z
@@ -2414,6 +2516,8 @@ def build_playoff_forecast_strengths(views):
         strengths[team_id] = {
             "forecast_z": weighted_z,
             "forecast_strength": display_strength,
+            "confidence_weight": confidence,
+            "games_observed": sample_games,
             "components": components,
         }
 
@@ -2444,24 +2548,10 @@ def estimate_home_field_advantage(completed_games):
         if decisions else 0.500
     )
 
-    prior_home_wins = (
-        HOME_FIELD_PRIOR_GAMES
-        * HOME_FIELD_PRIOR_WIN_PCT
-    )
-
-    shrunk_pct = (
-        (home_wins + prior_home_wins)
-        / (decisions + HOME_FIELD_PRIOR_GAMES)
-        if decisions + HOME_FIELD_PRIOR_GAMES > 0
-        else 0.500
-    )
-
-    # Protect the logit from an impossible 0 or 1 value.
-    shrunk_pct = max(0.001, min(0.999, shrunk_pct))
-
-    home_logit = math.log(
-        shrunk_pct / (1.0 - shrunk_pct)
-    )
+    # Use the historically fitted intercept exactly as validated. The
+    # current-season empirical rate is reported but does not change the fit.
+    home_logit = PLAYOFF_FORECAST_HOME_LOGIT
+    shrunk_pct = logistic(home_logit)
 
     return {
         "completed_games": decisions,
@@ -2817,6 +2907,9 @@ def build_forecast_fingerprint(
             )
             for team_id, data in sorted(forecast_strengths.items())
         },
+        "race_status": {division: [race.get("active_half"), race.get("race_status"),
+                                      (race.get("clinched_team") or {}).get("team_id")]
+                        for division, race in sorted(playoff_races.items())},
         "eligible_team_ids": {
             division: [
                 row.get("team_id")
@@ -2852,22 +2945,19 @@ def simulate_playoff_forecast(
             "status": "disabled",
         }
 
-    second_half_active = any(
-        race.get("active_half") == 2
-        for race in playoff_races.values()
-    )
+    halves = {race.get("active_half") for race in playoff_races.values()}
+    active_half = next(iter(halves)) if len(halves) == 1 else None
 
-    if not second_half_active or not second_half_lookup:
+    if active_half not in (1, 2) or not second_half_lookup:
         return {
             "enabled": True,
-            "status": "not_second_half",
+            "status": "unavailable",
             "model_version": PLAYOFF_FORECAST_MODEL_VERSION,
             "simulations": 0,
             "team_probabilities": {},
             "remaining_schedule": [],
             "note": (
-                "Second-half berth forecasting begins when official "
-                "second-half standings are active."
+                "An active half and complete standings are required."
             ),
         }
 
@@ -2904,7 +2994,7 @@ def simulate_playoff_forecast(
     forecast_status = (
         "active"
         if games_with_probabilities
-        else "season_complete"
+        else "first_half_complete" if active_half == 1 else "season_complete"
     )
 
     previous_forecast = previous_snapshot.get(
@@ -3093,6 +3183,8 @@ def simulate_playoff_forecast(
                     rng,
                 )
 
+            if active_half == 1 and method == "second_half_head_to_head":
+                method = "first_half_head_to_head"
             berth_counts[berth_winner] += 1
             tiebreak_method_counts[method] = (
                 tiebreak_method_counts.get(method, 0) + 1
@@ -3139,14 +3231,19 @@ def simulate_playoff_forecast(
             "expected_final_second_half_wins": round(
                 expected_final_wins,
                 2,
-            ),
+            ) if active_half == 2 else None,
             "expected_final_second_half_losses": round(
                 expected_final_losses,
                 2,
+            ) if active_half == 2 else None,
+            "expected_final_active_half_wins": round(expected_final_wins, 2),
+            "expected_final_active_half_losses": round(expected_final_losses, 2),
+            "expected_final_active_half_record": (
+                f"{expected_final_wins:.1f}-{expected_final_losses:.1f}"
             ),
+            # Compatibility aliases for the existing second-half schema.
             "expected_final_second_half_record": (
-                f"{expected_final_wins:.1f}-"
-                f"{expected_final_losses:.1f}"
+                f"{expected_final_wins:.1f}-{expected_final_losses:.1f}" if active_half == 2 else None
             ),
             "forecast_strength": round(
                 forecast_strengths.get(
@@ -3168,7 +3265,9 @@ def simulate_playoff_forecast(
         "enabled": True,
         "status": forecast_status,
         "model_version": PLAYOFF_FORECAST_MODEL_VERSION,
-        "calibration_status": "provisional_not_backtested",
+        "calibration_status": "game_level_backtested_berth_validation_pending",
+        "active_half": active_half,
+        "probability_scope": "first_half_berth" if active_half == 1 else "remaining_second_half_berth",
         "simulations": simulation_count,
         "deterministic_seed": seed,
         "forecast_fingerprint": forecast_fingerprint,
@@ -3185,6 +3284,9 @@ def simulate_playoff_forecast(
                 "10-team league before weighting."
             ),
             "weights": PLAYOFF_FORECAST_VIEW_WEIGHTS,
+            "confidence_prior_games": PLAYOFF_FORECAST_PRIOR_GAMES,
+            "calibration_training_seasons": PLAYOFF_FORECAST_TRAINING_SEASONS,
+            "calibration_training_games": PLAYOFF_FORECAST_TRAINING_GAMES,
             "display_points_per_z": (
                 PLAYOFF_FORECAST_POINTS_PER_Z
             ),
@@ -3200,11 +3302,9 @@ def simulate_playoff_forecast(
         },
         "home_field": {
             "method": (
-                "Current-season Texas League home win percentage shrunk "
-                "toward .500 with a neutral prior."
+                "Fixed historical home intercept fitted with the 2024–2026 matchup model."
             ),
-            "prior_games": HOME_FIELD_PRIOR_GAMES,
-            "prior_win_pct": HOME_FIELD_PRIOR_WIN_PCT,
+            "calibrated_home_logit": PLAYOFF_FORECAST_HOME_LOGIT,
             "completed_games": home_field["completed_games"],
             "home_wins": home_field["home_wins"],
             "empirical_home_win_pct": round(
@@ -3218,7 +3318,7 @@ def simulate_playoff_forecast(
         },
         "tiebreakers": {
             "order": [
-                "second_half_head_to_head",
+                "first_half_head_to_head" if active_half == 1 else "second_half_head_to_head",
                 "overall_last_20",
                 "overall_last_21_plus_until_broken",
             ],
@@ -3226,15 +3326,15 @@ def simulate_playoff_forecast(
                 tiebreak_method_counts
             ),
         },
-        "remaining_regular_season_games": len(
-            games_with_probabilities
-        ),
+        "remaining_regular_season_games": len(games_with_probabilities),
+        "remaining_active_half_games": len(games_with_probabilities),
         "team_probabilities": team_probabilities,
         "remaining_schedule": games_with_probabilities,
         "note": (
             "These are model estimates, not official probabilities. "
-            "The matchup conversion is intentionally conservative and "
-            "should be recalibrated after out-of-sample backtesting."
+            "Game-level probabilities were calibrated on 2024–2026 results. "
+            "First-half probabilities are for the first berth only, not eventual postseason qualification. "
+            "Berth-level calibration remains provisional."
         ),
     }
 
@@ -3279,6 +3379,7 @@ def attach_playoff_forecast_to_data(
                     "open_berth_probability_display"
                 )
             )
+            row["expected_final_active_half_record"] = team_probability.get("expected_final_active_half_record")
             row["expected_final_second_half_wins"] = (
                 team_probability.get(
                     "expected_final_second_half_wins"
@@ -3324,7 +3425,7 @@ def attach_playoff_forecast_to_data(
 
             open_probability = team_probability.get(
                 "open_berth_probability",
-                0.0,
+                None,
             )
 
             already_clinched = team_id in first_half_winner_ids
@@ -3345,16 +3446,17 @@ def attach_playoff_forecast_to_data(
                     "open_berth_probability_display"
                 )
             )
+            team["active_half_berth_probability"] = (
+                1.0 if already_clinched and playoff_forecast.get("active_half") == 1 else team["open_berth_probability"]
+            )
             team["playoff_berth_probability"] = (
-                1.0 if already_clinched else open_probability
+                1.0 if already_clinched else open_probability if playoff_forecast.get("active_half") == 2 else None
             )
             team["playoff_berth_probability_display"] = (
-                "100.0%"
-                if already_clinched
-                else team_probability.get(
-                    "open_berth_probability_display"
-                )
+                "100.0%" if already_clinched else
+                team_probability.get("open_berth_probability_display") if playoff_forecast.get("active_half") == 2 else None
             )
+            team["expected_final_active_half_record"] = team_probability.get("expected_final_active_half_record")
             team["expected_final_second_half_record"] = (
                 team_probability.get(
                     "expected_final_second_half_record"
@@ -3413,11 +3515,13 @@ if __name__ == "__main__":
     second_half_lookup = build_standings_lookup(second_half_data)
     current_half_lookup = build_standings_lookup(current_half_data)
 
-    active_half, active_half_detection_method = detect_active_half(
-        current_half_lookup,
-        first_half_lookup,
-        second_half_lookup,
+    calendar = season_calendar(season)
+    active_half, active_half_detection_method = resolve_active_half(
+        today, calendar, regular_season_lookup, first_half_lookup,
+        second_half_lookup, current_half_lookup,
     )
+    if active_half == 1 and not first_half_lookup:
+        first_half_lookup = regular_season_lookup
 
     first_half_winners = find_first_half_winners(
         first_half_lookup,
@@ -3620,17 +3724,29 @@ if __name__ == "__main__":
         build_playoff_forecast_strengths(views)
     )
 
-    playoff_forecast = simulate_playoff_forecast(
-        playoff_races,
-        second_half_lookup,
-        remaining_games,
-        playoff_forecast_strengths,
-        completed_games,
-        view_game_sets["second_half"],
-        views["overall"]["game_fingerprint"],
-        views["second_half"]["game_fingerprint"],
-        previous_snapshot,
-    )
+    active_key = "first_half" if active_half == 1 else "second_half"
+    active_lookup = first_half_lookup if active_half == 1 else second_half_lookup
+    forecast_issue = None
+    try:
+        half_remaining_games = active_half_schedule(remaining_games, completed_games, active_half, calendar)
+        forecast_issue = validate_half_schedule(active_lookup, half_remaining_games, active_half, calendar, today, playoff_races)
+        if view_validation_warnings:
+            forecast_issue = "Game results and official standings do not reconcile."
+    except ValueError as exc:
+        half_remaining_games = []
+        forecast_issue = str(exc)
+    if forecast_issue:
+        print(f"Playoff forecast withheld: {forecast_issue}")
+        playoff_forecast = {"enabled": True, "status": "unavailable",
+                            "model_version": PLAYOFF_FORECAST_MODEL_VERSION, "active_half": active_half,
+                            "team_probabilities": {}, "note": forecast_issue}
+    else:
+        playoff_forecast = simulate_playoff_forecast(
+            playoff_races, active_lookup, half_remaining_games,
+            playoff_forecast_strengths, completed_games, view_game_sets[active_key],
+            views["overall"]["game_fingerprint"], views[active_key]["game_fingerprint"],
+            previous_snapshot,
+        )
 
     attach_playoff_forecast_to_data(
         playoff_races,
@@ -3737,13 +3853,14 @@ if __name__ == "__main__":
 
     forecast_validation_warnings = []
 
-    if active_half == 2 and PLAYOFF_FORECAST_ENABLED:
+    if active_half in (1, 2) and PLAYOFF_FORECAST_ENABLED:
         if playoff_forecast.get("status") not in (
             "active",
+            "first_half_complete",
             "season_complete",
         ):
             forecast_validation_warnings.append(
-                "Playoff forecast did not reach an active or completed state."
+                playoff_forecast.get("note", "Playoff forecast did not reach an active or completed state.")
             )
 
         if playoff_forecast.get("status") == "active":
@@ -3759,7 +3876,7 @@ if __name__ == "__main__":
                 regular_season_lookup[team_id]["team"]
                 for team_id in sorted(texas_league_team_ids)
                 if (
-                    second_half_lookup.get(team_id, {}).get("games", 0) > 0
+                    active_lookup.get(team_id, {}).get("games", 0) < 60
                     and remaining_counts.get(team_id, 0) == 0
                 )
             ]
@@ -3773,6 +3890,7 @@ if __name__ == "__main__":
 
         if playoff_forecast.get("status") in (
             "active",
+            "first_half_complete",
             "season_complete",
         ):
             forecast_probabilities = playoff_forecast.get(
@@ -3865,6 +3983,8 @@ if __name__ == "__main__":
             "second_half_started": active_half == 2,
             "league_timezone": LEAGUE_TIMEZONE_NAME,
             "local_date": today.isoformat(),
+            "no_completed_games": not bool(completed_games),
+            "calendar": calendar,
         },
 
         "playoff_format": {
@@ -3945,10 +4065,10 @@ if __name__ == "__main__":
 
         "power_formula": {
             "formula": (
-                "raw_power_score = 50% Run Differential Per Game "
-                "+ 25% Actual Winning Percentage "
-                "+ 25% Average Opponent Winning Percentage"
+                "Overall / First Half / Second Half: 50% Run Differential Per Game + 25% Win Pct + 25% OWP. "
+                "Recent: 60% Run Differential Per Game + 30% Win Pct + 10% OWP."
             ),
+            "weights_by_view": {key: power_weights_for_view(key) for key in VIEW_CONFIG},
             "diff": (
                 "Run Differential Per Game = normalized run differential "
                 "per game within the selected view. Recent uses the 18-full + "
