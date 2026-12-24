@@ -73,6 +73,11 @@ class ReplayTests(unittest.TestCase):
         result = replay.normalize_schedule(payload, set(TEAMS), 2026)
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["available_date"], "2026-04-04")
+        payload["dates"].append({"date": "2026-04-05", "games": [copy.deepcopy(raw)]})
+        result = replay.normalize_schedule(payload, set(TEAMS), 2026)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["game_date"], "2026-04-03")
+        self.assertEqual(result[0]["available_date"], "2026-04-05")
         payload["dates"][0]["games"][1]["teams"]["away"]["score"] = 6
         with self.assertRaises(ValueError):
             replay.normalize_schedule(payload, set(TEAMS), 2026)

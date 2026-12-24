@@ -78,9 +78,18 @@ def normalize_schedule(payload, ids, season):
                     "game_datetime": raw.get("gameDate"), "game_number": raw.get("gameNumber", 1),
                     "away_team_id": a, "home_team_id": h, "away_score": a_score, "home_score": h_score}
             if pk in games:
-                # Conflicting copies (e.g. an unfinished/resumed game listed on
-                # multiple dates) need review instead of silently choosing one.
-                require(games[pk] == game, f"Conflicting duplicate game {pk}")
+                # The live updater takes the first scored final occurrence.
+                # A resumption may repeat the same result on a later date.
+                # Preserve original identity/order for fingerprint parity,
+                # but release the score only at the latest known date.
+                first = games[pk]
+                identity = ("away_team_id", "home_team_id", "away_score", "home_score")
+                require(all(first[k] == game[k] for k in identity),
+                        f"Conflicting duplicate score/team for game {pk}: {first!r} versus {game!r}")
+                if first != game:
+                    print(f"Duplicate game {pk}: original={first['game_date']}, repeat={game['game_date']}, availability={max(first['available_date'], game['available_date'])}")
+                first["available_date"] = max(first["available_date"], game["available_date"])
+                continue
             games[pk] = game
     return sorted(games.values(), key=model.game_sort_key)
 
