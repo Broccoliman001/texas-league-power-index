@@ -417,8 +417,8 @@ def resolve_active_half(today, calendar, regular, first, second, current):
     if calendar["opening_day"] <= day < calendar["second_half_start"]:
         if not total_team_games(regular):
             return 1, "Opening Day calendar; no completed games"
-        if not first and not total_team_games(second):
-            return 1, "Calendar and regular-season standings; first-half feed unavailable"
+        if not total_team_games(second):
+            return 1, "Verified first-half calendar and current regular-season standings"
     if (day >= calendar["second_half_start"] and set(regular) == set(first) == set(second)
             and total_team_games(first) > 0 and total_team_games(second) == 0
             and records_match(regular, first)):
@@ -2391,6 +2391,9 @@ def validate_half_schedule(lookup, remaining, active_half, calendar, today, race
     totals = {tid: row.get("games", 0) + counts[tid] for tid, row in lookup.items()}
     if any(not 60 <= total <= 75 for total in totals.values()):
         return "Active-half schedule totals are outside the expected 60–75 games per club."
+    if (calendar and calendar["opening_day"].startswith("2027") and
+            total_team_games(lookup) == 0 and any(total != 69 for total in totals.values())):
+        return "The opening 2027 half schedule must account for all 69 scheduled games per club."
     if calendar and not remaining and any(r.get("race_status") == "ACTIVE" for r in races.values()):
         ending = calendar["first_half_end"] if active_half == 1 else calendar["regular_season_end"]
         if today.isoformat() < ending:
@@ -3520,7 +3523,13 @@ if __name__ == "__main__":
         today, calendar, regular_season_lookup, first_half_lookup,
         second_half_lookup, current_half_lookup,
     )
-    if active_half == 1 and not first_half_lookup:
+    if active_half == 1 and (
+        not first_half_lookup or (
+            calendar and today.isoformat() < calendar["second_half_start"]
+            and (set(first_half_lookup) != set(regular_season_lookup)
+                 or not records_match(first_half_lookup, regular_season_lookup))
+        )
+    ):
         first_half_lookup = regular_season_lookup
 
     first_half_winners = find_first_half_winners(

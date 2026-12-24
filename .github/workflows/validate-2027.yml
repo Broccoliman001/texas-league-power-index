@@ -1,0 +1,46 @@
+name: Validate 2027 season update
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, phase-4-2027-update]
+    paths:
+      - scripts/update_standings.py
+      - scripts/model_2026.py
+      - scripts/test_2027_update.py
+      - .github/workflows/validate-2027.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/update_standings.py
+      - scripts/test_2027_update.py
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python scripts/test_archive_completed_season.py
+      - run: python scripts/test_replay_season.py
+      - run: python scripts/test_backtest_power.py
+      - run: python scripts/test_2027_update.py
+      - name: Inspect published 2027 schedule coverage
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import update_standings as m
+          from collections import Counter
+          c=m.season_calendar(2027)
+          games=m.fetch_remaining_regular_season_games(set(m.TEAM_DIVISIONS_BY_ID),c["opening_day"],2027)
+          for half in (1,2):
+              selected=m.active_half_schedule(games,[],half,c)
+              counts=Counter(tid for g in selected for tid in (g["away_team_id"],g["home_team_id"]))
+              print(f"2027 half {half}: {len(selected)} games; club counts: {dict(counts)}")
+              if len(counts)!=10 or any(v!=69 for v in counts.values()):
+                  print("::warning::Published schedule incomplete or changed; live forecasts will be withheld until coverage checks pass.")
+          standings=m.fetch_standings(2027,"regularSeason",required=False)
+          print("2027 current official standings team count:",m.count_standings_teams(standings))
+          PY

@@ -31,6 +31,9 @@ jobs:
       - name: Validate archive safeguards
         run: python scripts/test_archive_completed_season.py
 
+      - name: Validate 2027 model safeguards
+        run: python scripts/test_2027_update.py --quick
+
       - name: Archive completed seasons
         run: python scripts/archive_completed_season.py
 
