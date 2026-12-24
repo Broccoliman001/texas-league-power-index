@@ -1,0 +1,36 @@
+name: Reconstruct 2026 regular season
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/replay_season.py
+      - scripts/test_replay_season.py
+      - .github/workflows/replay-2026.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: texas-league-standings
+  cancel-in-progress: false
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Test replay safeguards
+        run: python scripts/test_replay_season.py
+      - name: Reconstruct and reconcile 2026
+        run: python scripts/replay_season.py 2026
+      - name: Commit verified replay files
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "Publish verified 2026 historical replay"
+          file_pattern: data/replay/2026/*.json

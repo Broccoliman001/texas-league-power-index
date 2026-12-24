@@ -3367,771 +3367,772 @@ def attach_playoff_forecast_to_data(
 # ---------------------------------------------------------------------------
 
 
-run_now_utc = datetime.now(timezone.utc)
-run_now_local = run_now_utc.astimezone(LEAGUE_TIMEZONE)
-today = run_now_local.date()
+if __name__ == "__main__":
+    run_now_utc = datetime.now(timezone.utc)
+    run_now_local = run_now_utc.astimezone(LEAGUE_TIMEZONE)
+    today = run_now_local.date()
 
-season, regular_season_data = resolve_season(today)
+    season, regular_season_data = resolve_season(today)
 
-# Completed archives are immutable. Keep the current dashboard untouched
-# during offseason fallback (including API outages after rollover).
-archive_path = Path("data/archive") / str(season) / "manifest.json"
-if archive_path.is_file():
-    archive_manifest = json.loads(archive_path.read_text(encoding="utf-8"))
-    archive_standings_path = archive_path.with_name("standings.json")
-    if (
-        archive_manifest.get("season") == season
-        and archive_manifest.get("status") == "complete"
-        and archive_standings_path.is_file()
-    ):
-        print(f"Season {season} is archived; no live data or snapshots written.")
-        raise SystemExit(0)
+    # Completed archives are immutable. Keep the current dashboard untouched
+    # during offseason fallback (including API outages after rollover).
+    archive_path = Path("data/archive") / str(season) / "manifest.json"
+    if archive_path.is_file():
+        archive_manifest = json.loads(archive_path.read_text(encoding="utf-8"))
+        archive_standings_path = archive_path.with_name("standings.json")
+        if (
+            archive_manifest.get("season") == season
+            and archive_manifest.get("status") == "complete"
+            and archive_standings_path.is_file()
+        ):
+            print(f"Season {season} is archived; no live data or snapshots written.")
+            raise SystemExit(0)
 
-season_start_date = f"{season}-01-01"
+    season_start_date = f"{season}-01-01"
 
-first_half_data = fetch_standings(
-    season,
-    "firstHalf",
-    required=False,
-)
-second_half_data = fetch_standings(
-    season,
-    "secondHalf",
-    required=False,
-)
-current_half_data = fetch_standings(
-    season,
-    "currentHalf",
-    required=False,
-)
-
-regular_season_lookup = build_standings_lookup(
-    regular_season_data
-)
-first_half_lookup = build_standings_lookup(first_half_data)
-second_half_lookup = build_standings_lookup(second_half_data)
-current_half_lookup = build_standings_lookup(current_half_data)
-
-active_half, active_half_detection_method = detect_active_half(
-    current_half_lookup,
-    first_half_lookup,
-    second_half_lookup,
-)
-
-first_half_winners = find_first_half_winners(
-    first_half_lookup,
-    active_half,
-)
-
-playoff_races = build_playoff_races(
-    regular_season_lookup,
-    first_half_lookup,
-    second_half_lookup,
-    current_half_lookup,
-    first_half_winners,
-    active_half,
-)
-
-team_playoff_state = build_team_playoff_state(playoff_races)
-
-comparison_snapshot_path = find_comparison_snapshot(today)
-comparison_snapshot = load_json_file(comparison_snapshot_path)
-previous_snapshot = load_json_file(OUTPUT_PATH)
-
-# Never carry a prior year's rating/smoothing state into a new season.
-if previous_snapshot and previous_snapshot.get("season") != season:
-    prior_season = previous_snapshot.get("season")
-    if type(prior_season) is not int or prior_season >= season:
-        raise RuntimeError("Refusing an invalid or backwards season rollover")
-    prior_archive = Path("data/archive") / str(prior_season)
-    prior_manifest = load_json_file(prior_archive / "manifest.json")
-    prior_standings = load_json_file(prior_archive / "standings.json")
-    if not (
-        prior_manifest and prior_manifest.get("status") == "complete"
-        and prior_manifest.get("season") == prior_season
-        and prior_standings and prior_standings.get("season") == prior_season
-    ):
-        raise RuntimeError(f"Season {prior_season} must be archived before rollover")
-    previous_snapshot = {}
-if comparison_snapshot and comparison_snapshot.get("season") != season:
-    comparison_snapshot = {}
-    comparison_snapshot_path = None
-
-if comparison_snapshot_path:
-    print(
-        "Comparing trends and power deltas against weekly baseline "
-        f"{comparison_snapshot_path}"
+    first_half_data = fetch_standings(
+        season,
+        "firstHalf",
+        required=False,
     )
-else:
-    print(
-        "No weekly baseline snapshot found. "
-        "Trends and power deltas will default to neutral."
+    second_half_data = fetch_standings(
+        season,
+        "secondHalf",
+        required=False,
+    )
+    current_half_data = fetch_standings(
+        season,
+        "currentHalf",
+        required=False,
     )
 
-texas_league_team_ids = set(regular_season_lookup)
+    regular_season_lookup = build_standings_lookup(
+        regular_season_data
+    )
+    first_half_lookup = build_standings_lookup(first_half_data)
+    second_half_lookup = build_standings_lookup(second_half_data)
+    current_half_lookup = build_standings_lookup(current_half_data)
 
-if not texas_league_team_ids:
-    raise RuntimeError(
-        "No Texas League teams were found in regular-season standings."
+    active_half, active_half_detection_method = detect_active_half(
+        current_half_lookup,
+        first_half_lookup,
+        second_half_lookup,
     )
 
-print("\nTexas League team IDs:")
-print(sorted(texas_league_team_ids))
+    first_half_winners = find_first_half_winners(
+        first_half_lookup,
+        active_half,
+    )
 
-completed_games = get_completed_games(
-    texas_league_team_ids,
-    season_start_date,
-    today.isoformat(),
-)
-
-remaining_games = fetch_remaining_regular_season_games(
-    texas_league_team_ids,
-    today.isoformat(),
-    season,
-)
-
-all_games_by_team = build_team_game_history(
-    completed_games,
-    texas_league_team_ids,
-)
-
-view_game_sets = build_view_game_sets(
-    all_games_by_team,
-    first_half_lookup,
-    second_half_lookup,
-    active_half,
-)
-
-previous_games = build_previous_games(completed_games)
-
-view_official_lookups = {
-    "overall": regular_season_lookup,
-    "first_half": first_half_lookup,
-    "second_half": second_half_lookup,
-    "recent": {},
-}
-
-view_validation_warnings = []
-
-for view_key in ("overall", "first_half", "second_half"):
-    official_lookup = view_official_lookups[view_key]
-
-    if official_lookup:
-        view_validation_warnings.extend(
-            validate_game_selection_against_official(
-                view_key,
-                view_game_sets[view_key],
-                official_lookup,
-            )
-        )
-
-views = {}
-
-for view_key, config in VIEW_CONFIG.items():
-    official_lookup = view_official_lookups[view_key]
-    games_by_team = view_game_sets[view_key]
-
-    view_teams = build_base_view_teams(
-        view_key,
+    playoff_races = build_playoff_races(
         regular_season_lookup,
-        official_lookup,
-        games_by_team,
-    )
-
-    add_common_team_context(
-        view_teams,
-        team_playoff_state,
+        first_half_lookup,
+        second_half_lookup,
+        current_half_lookup,
         first_half_winners,
+        active_half,
     )
 
-    if view_key == "overall":
-        add_overall_legacy_fields(
-            view_teams,
-            regular_season_lookup,
-            first_half_lookup,
-            second_half_lookup,
-            current_half_lookup,
-            active_half,
+    team_playoff_state = build_team_playoff_state(playoff_races)
+
+    comparison_snapshot_path = find_comparison_snapshot(today)
+    comparison_snapshot = load_json_file(comparison_snapshot_path)
+    previous_snapshot = load_json_file(OUTPUT_PATH)
+
+    # Never carry a prior year's rating/smoothing state into a new season.
+    if previous_snapshot and previous_snapshot.get("season") != season:
+        prior_season = previous_snapshot.get("season")
+        if type(prior_season) is not int or prior_season >= season:
+            raise RuntimeError("Refusing an invalid or backwards season rollover")
+        prior_archive = Path("data/archive") / str(prior_season)
+        prior_manifest = load_json_file(prior_archive / "manifest.json")
+        prior_standings = load_json_file(prior_archive / "standings.json")
+        if not (
+            prior_manifest and prior_manifest.get("status") == "complete"
+            and prior_manifest.get("season") == prior_season
+            and prior_standings and prior_standings.get("season") == prior_season
+        ):
+            raise RuntimeError(f"Season {prior_season} must be archived before rollover")
+        previous_snapshot = {}
+    if comparison_snapshot and comparison_snapshot.get("season") != season:
+        comparison_snapshot = {}
+        comparison_snapshot_path = None
+
+    if comparison_snapshot_path:
+        print(
+            "Comparing trends and power deltas against weekly baseline "
+            f"{comparison_snapshot_path}"
+        )
+    else:
+        print(
+            "No weekly baseline snapshot found. "
+            "Trends and power deltas will default to neutral."
         )
 
-    game_fingerprint = build_game_fingerprint(
-        view_key,
-        games_by_team,
-    )
+    texas_league_team_ids = set(regular_season_lookup)
 
-    input_fingerprint = build_input_fingerprint(
-        view_key,
-        view_teams,
-        game_fingerprint,
-    )
-
-    ranked_teams, data_changed = apply_power_index(
-        view_key,
-        view_teams,
-        input_fingerprint,
-        previous_snapshot,
-        comparison_snapshot,
-    )
-
-    team_game_counts = {
-        team["team"]: team["games_in_view"]
-        for team in ranked_teams
-    }
-
-    views[view_key] = {
-        "key": view_key,
-        "label": config["label"],
-        "description": config["description"],
-        "standings_type": config["standings_type"],
-        "window_type": (
-            "rolling"
-            if view_key == "recent"
-            else "fixed_then_frozen"
-            if view_key == "first_half"
-            else "expanding"
-        ),
-        "max_games_per_team": (
-            RECENT_MAX_GAMES
-            if view_key == "recent" else None
-        ),
-        "unique_games_selected": unique_game_count(games_by_team),
-        "team_game_counts": team_game_counts,
-        "game_fingerprint": game_fingerprint,
-        "input_fingerprint": input_fingerprint,
-        "model_signature_hash": power_model_signature_hash(view_key),
-        "data_changed_since_previous_run": data_changed,
-        "previous_model_compatible": snapshot_view_model_compatible(
-            previous_snapshot,
-            view_key,
-        ),
-        "comparison_model_compatible": snapshot_view_model_compatible(
-            comparison_snapshot,
-            view_key,
-        ),
-        "smoothing": get_view_smoothing_config(view_key),
-        "teams": ranked_teams,
-    }
-
-# Backward-compatible alias used by the current live page.
-teams = views["overall"]["teams"]
-
-playoff_forecast_strengths = (
-    build_playoff_forecast_strengths(views)
-)
-
-playoff_forecast = simulate_playoff_forecast(
-    playoff_races,
-    second_half_lookup,
-    remaining_games,
-    playoff_forecast_strengths,
-    completed_games,
-    view_game_sets["second_half"],
-    views["overall"]["game_fingerprint"],
-    views["second_half"]["game_fingerprint"],
-    previous_snapshot,
-)
-
-attach_playoff_forecast_to_data(
-    playoff_races,
-    views,
-    first_half_winners,
-    playoff_forecast,
-)
-
-
-# ---------------------------------------------------------------------------
-# Validation
-# ---------------------------------------------------------------------------
-
-
-playoff_validation_warnings = []
-expected_team_count = 10
-regular_team_count = len(regular_season_lookup)
-first_half_team_count = len(first_half_lookup)
-second_half_team_count = len(second_half_lookup)
-current_half_team_count = len(current_half_lookup)
-
-detected_divisions = set(playoff_races)
-first_half_winner_divisions = set(first_half_winners)
-division_count = len(detected_divisions)
-first_half_winner_count = len(first_half_winners)
-
-unknown_division_teams = sorted(
-    team["team"]
-    for team in teams
-    if team.get("division") == "Unknown"
-)
-
-if regular_team_count != expected_team_count:
-    playoff_validation_warnings.append(
-        "Expected 10 Texas League teams in regularSeason, "
-        f"found {regular_team_count}."
-    )
-
-if unknown_division_teams:
-    playoff_validation_warnings.append(
-        "Could not resolve a division for: "
-        + ", ".join(unknown_division_teams)
-        + "."
-    )
-
-if detected_divisions != EXPECTED_DIVISIONS:
-    playoff_validation_warnings.append(
-        "Expected playoff races for North and South, but detected "
-        f"{sorted(detected_divisions)}."
-    )
-
-if active_half is None:
-    playoff_validation_warnings.append(
-        "The active half could not be determined."
-    )
-
-if (
-    active_half == 2
-    and first_half_winner_divisions != EXPECTED_DIVISIONS
-):
-    playoff_validation_warnings.append(
-        "Second half was detected, but the script did not identify "
-        "the first-half champions for both North and South."
-    )
-
-if active_half == 1 and first_half_team_count == 0:
-    playoff_validation_warnings.append(
-        "First half was detected, but firstHalf standings are empty."
-    )
-
-if active_half == 2 and second_half_team_count == 0:
-    playoff_validation_warnings.append(
-        "Second half was detected, but secondHalf standings are empty."
-    )
-
-for division_key in EXPECTED_DIVISIONS:
-    race = playoff_races.get(division_key)
-
-    if not race:
-        continue
-
-    expected_division_team_count = 5
-    actual_division_team_count = sum(
-        1
-        for team in teams
-        if team.get("division") == division_key
-    )
-
-    if actual_division_team_count != expected_division_team_count:
-        playoff_validation_warnings.append(
-            f"Expected 5 teams in the {division_key} Division, "
-            f"found {actual_division_team_count}."
+    if not texas_league_team_ids:
+        raise RuntimeError(
+            "No Texas League teams were found in regular-season standings."
         )
 
-    if active_half == 2:
-        eligible_team_count = len(race.get("eligible_teams", []))
+    print("\nTexas League team IDs:")
+    print(sorted(texas_league_team_ids))
 
-        if eligible_team_count != 4:
-            playoff_validation_warnings.append(
-                f"Expected 4 eligible teams in the {division_key} "
-                f"second-half race after excluding the first-half "
-                f"champion, found {eligible_team_count}."
+    completed_games = get_completed_games(
+        texas_league_team_ids,
+        season_start_date,
+        today.isoformat(),
+    )
+
+    remaining_games = fetch_remaining_regular_season_games(
+        texas_league_team_ids,
+        today.isoformat(),
+        season,
+    )
+
+    all_games_by_team = build_team_game_history(
+        completed_games,
+        texas_league_team_ids,
+    )
+
+    view_game_sets = build_view_game_sets(
+        all_games_by_team,
+        first_half_lookup,
+        second_half_lookup,
+        active_half,
+    )
+
+    previous_games = build_previous_games(completed_games)
+
+    view_official_lookups = {
+        "overall": regular_season_lookup,
+        "first_half": first_half_lookup,
+        "second_half": second_half_lookup,
+        "recent": {},
+    }
+
+    view_validation_warnings = []
+
+    for view_key in ("overall", "first_half", "second_half"):
+        official_lookup = view_official_lookups[view_key]
+
+        if official_lookup:
+            view_validation_warnings.extend(
+                validate_game_selection_against_official(
+                    view_key,
+                    view_game_sets[view_key],
+                    official_lookup,
+                )
             )
 
-forecast_validation_warnings = []
+    views = {}
 
-if active_half == 2 and PLAYOFF_FORECAST_ENABLED:
-    if playoff_forecast.get("status") not in (
-        "active",
-        "season_complete",
-    ):
-        forecast_validation_warnings.append(
-            "Playoff forecast did not reach an active or completed state."
+    for view_key, config in VIEW_CONFIG.items():
+        official_lookup = view_official_lookups[view_key]
+        games_by_team = view_game_sets[view_key]
+
+        view_teams = build_base_view_teams(
+            view_key,
+            regular_season_lookup,
+            official_lookup,
+            games_by_team,
         )
 
-    if playoff_forecast.get("status") == "active":
-        remaining_counts = {
-            int(team_id): values.get("remaining_games", 0)
-            for team_id, values in playoff_forecast.get(
-                "team_probabilities",
-                {},
-            ).items()
+        add_common_team_context(
+            view_teams,
+            team_playoff_state,
+            first_half_winners,
+        )
+
+        if view_key == "overall":
+            add_overall_legacy_fields(
+                view_teams,
+                regular_season_lookup,
+                first_half_lookup,
+                second_half_lookup,
+                current_half_lookup,
+                active_half,
+            )
+
+        game_fingerprint = build_game_fingerprint(
+            view_key,
+            games_by_team,
+        )
+
+        input_fingerprint = build_input_fingerprint(
+            view_key,
+            view_teams,
+            game_fingerprint,
+        )
+
+        ranked_teams, data_changed = apply_power_index(
+            view_key,
+            view_teams,
+            input_fingerprint,
+            previous_snapshot,
+            comparison_snapshot,
+        )
+
+        team_game_counts = {
+            team["team"]: team["games_in_view"]
+            for team in ranked_teams
         }
 
-        teams_with_no_remaining_schedule = [
-            regular_season_lookup[team_id]["team"]
-            for team_id in sorted(texas_league_team_ids)
-            if (
-                second_half_lookup.get(team_id, {}).get("games", 0) > 0
-                and remaining_counts.get(team_id, 0) == 0
-            )
-        ]
+        views[view_key] = {
+            "key": view_key,
+            "label": config["label"],
+            "description": config["description"],
+            "standings_type": config["standings_type"],
+            "window_type": (
+                "rolling"
+                if view_key == "recent"
+                else "fixed_then_frozen"
+                if view_key == "first_half"
+                else "expanding"
+            ),
+            "max_games_per_team": (
+                RECENT_MAX_GAMES
+                if view_key == "recent" else None
+            ),
+            "unique_games_selected": unique_game_count(games_by_team),
+            "team_game_counts": team_game_counts,
+            "game_fingerprint": game_fingerprint,
+            "input_fingerprint": input_fingerprint,
+            "model_signature_hash": power_model_signature_hash(view_key),
+            "data_changed_since_previous_run": data_changed,
+            "previous_model_compatible": snapshot_view_model_compatible(
+                previous_snapshot,
+                view_key,
+            ),
+            "comparison_model_compatible": snapshot_view_model_compatible(
+                comparison_snapshot,
+                view_key,
+            ),
+            "smoothing": get_view_smoothing_config(view_key),
+            "teams": ranked_teams,
+        }
 
-        if teams_with_no_remaining_schedule:
-            forecast_validation_warnings.append(
-                "No remaining regular-season games were found for: "
-                + ", ".join(teams_with_no_remaining_schedule)
-                + "."
-            )
+    # Backward-compatible alias used by the current live page.
+    teams = views["overall"]["teams"]
 
-    if playoff_forecast.get("status") in (
-        "active",
-        "season_complete",
-    ):
-        forecast_probabilities = playoff_forecast.get(
-            "team_probabilities",
-            {},
+    playoff_forecast_strengths = (
+        build_playoff_forecast_strengths(views)
+    )
+
+    playoff_forecast = simulate_playoff_forecast(
+        playoff_races,
+        second_half_lookup,
+        remaining_games,
+        playoff_forecast_strengths,
+        completed_games,
+        view_game_sets["second_half"],
+        views["overall"]["game_fingerprint"],
+        views["second_half"]["game_fingerprint"],
+        previous_snapshot,
+    )
+
+    attach_playoff_forecast_to_data(
+        playoff_races,
+        views,
+        first_half_winners,
+        playoff_forecast,
+    )
+
+
+    # ---------------------------------------------------------------------------
+    # Validation
+    # ---------------------------------------------------------------------------
+
+
+    playoff_validation_warnings = []
+    expected_team_count = 10
+    regular_team_count = len(regular_season_lookup)
+    first_half_team_count = len(first_half_lookup)
+    second_half_team_count = len(second_half_lookup)
+    current_half_team_count = len(current_half_lookup)
+
+    detected_divisions = set(playoff_races)
+    first_half_winner_divisions = set(first_half_winners)
+    division_count = len(detected_divisions)
+    first_half_winner_count = len(first_half_winners)
+
+    unknown_division_teams = sorted(
+        team["team"]
+        for team in teams
+        if team.get("division") == "Unknown"
+    )
+
+    if regular_team_count != expected_team_count:
+        playoff_validation_warnings.append(
+            "Expected 10 Texas League teams in regularSeason, "
+            f"found {regular_team_count}."
         )
 
-        for division_key, race in playoff_races.items():
-            eligible_ids = [
-                row.get("team_id")
-                for row in race.get("eligible_teams", [])
-                if row.get("team_id") is not None
-            ]
+    if unknown_division_teams:
+        playoff_validation_warnings.append(
+            "Could not resolve a division for: "
+            + ", ".join(unknown_division_teams)
+            + "."
+        )
 
-            if not eligible_ids:
-                continue
+    if detected_divisions != EXPECTED_DIVISIONS:
+        playoff_validation_warnings.append(
+            "Expected playoff races for North and South, but detected "
+            f"{sorted(detected_divisions)}."
+        )
 
-            probability_sum = sum(
-                forecast_probabilities.get(
-                    str(team_id),
-                    {},
-                ).get("open_berth_probability", 0.0)
-                for team_id in eligible_ids
+    if active_half is None:
+        playoff_validation_warnings.append(
+            "The active half could not be determined."
+        )
+
+    if (
+        active_half == 2
+        and first_half_winner_divisions != EXPECTED_DIVISIONS
+    ):
+        playoff_validation_warnings.append(
+            "Second half was detected, but the script did not identify "
+            "the first-half champions for both North and South."
+        )
+
+    if active_half == 1 and first_half_team_count == 0:
+        playoff_validation_warnings.append(
+            "First half was detected, but firstHalf standings are empty."
+        )
+
+    if active_half == 2 and second_half_team_count == 0:
+        playoff_validation_warnings.append(
+            "Second half was detected, but secondHalf standings are empty."
+        )
+
+    for division_key in EXPECTED_DIVISIONS:
+        race = playoff_races.get(division_key)
+
+        if not race:
+            continue
+
+        expected_division_team_count = 5
+        actual_division_team_count = sum(
+            1
+            for team in teams
+            if team.get("division") == division_key
+        )
+
+        if actual_division_team_count != expected_division_team_count:
+            playoff_validation_warnings.append(
+                f"Expected 5 teams in the {division_key} Division, "
+                f"found {actual_division_team_count}."
             )
 
-            if abs(probability_sum - 1.0) > 0.002:
-                forecast_validation_warnings.append(
-                    f"{division_key} playoff forecast probabilities "
-                    f"sum to {probability_sum:.4f}, expected 1.0000."
+        if active_half == 2:
+            eligible_team_count = len(race.get("eligible_teams", []))
+
+            if eligible_team_count != 4:
+                playoff_validation_warnings.append(
+                    f"Expected 4 eligible teams in the {division_key} "
+                    f"second-half race after excluding the first-half "
+                    f"champion, found {eligible_team_count}."
                 )
 
-playoff_state_valid = (
-    regular_team_count == expected_team_count
-    and active_half in (1, 2)
-    and detected_divisions == EXPECTED_DIVISIONS
-    and not unknown_division_teams
-    and (
-        active_half == 1
-        or first_half_winner_divisions == EXPECTED_DIVISIONS
+    forecast_validation_warnings = []
+
+    if active_half == 2 and PLAYOFF_FORECAST_ENABLED:
+        if playoff_forecast.get("status") not in (
+            "active",
+            "season_complete",
+        ):
+            forecast_validation_warnings.append(
+                "Playoff forecast did not reach an active or completed state."
+            )
+
+        if playoff_forecast.get("status") == "active":
+            remaining_counts = {
+                int(team_id): values.get("remaining_games", 0)
+                for team_id, values in playoff_forecast.get(
+                    "team_probabilities",
+                    {},
+                ).items()
+            }
+
+            teams_with_no_remaining_schedule = [
+                regular_season_lookup[team_id]["team"]
+                for team_id in sorted(texas_league_team_ids)
+                if (
+                    second_half_lookup.get(team_id, {}).get("games", 0) > 0
+                    and remaining_counts.get(team_id, 0) == 0
+                )
+            ]
+
+            if teams_with_no_remaining_schedule:
+                forecast_validation_warnings.append(
+                    "No remaining regular-season games were found for: "
+                    + ", ".join(teams_with_no_remaining_schedule)
+                    + "."
+                )
+
+        if playoff_forecast.get("status") in (
+            "active",
+            "season_complete",
+        ):
+            forecast_probabilities = playoff_forecast.get(
+                "team_probabilities",
+                {},
+            )
+
+            for division_key, race in playoff_races.items():
+                eligible_ids = [
+                    row.get("team_id")
+                    for row in race.get("eligible_teams", [])
+                    if row.get("team_id") is not None
+                ]
+
+                if not eligible_ids:
+                    continue
+
+                probability_sum = sum(
+                    forecast_probabilities.get(
+                        str(team_id),
+                        {},
+                    ).get("open_berth_probability", 0.0)
+                    for team_id in eligible_ids
+                )
+
+                if abs(probability_sum - 1.0) > 0.002:
+                    forecast_validation_warnings.append(
+                        f"{division_key} playoff forecast probabilities "
+                        f"sum to {probability_sum:.4f}, expected 1.0000."
+                    )
+
+    playoff_state_valid = (
+        regular_team_count == expected_team_count
+        and active_half in (1, 2)
+        and detected_divisions == EXPECTED_DIVISIONS
+        and not unknown_division_teams
+        and (
+            active_half == 1
+            or first_half_winner_divisions == EXPECTED_DIVISIONS
+        )
+        and not playoff_validation_warnings
     )
-    and not playoff_validation_warnings
-)
 
-validation_warnings = (
-    playoff_validation_warnings
-    + view_validation_warnings
-    + forecast_validation_warnings
-)
+    validation_warnings = (
+        playoff_validation_warnings
+        + view_validation_warnings
+        + forecast_validation_warnings
+    )
 
 
-# ---------------------------------------------------------------------------
-# Output
-# ---------------------------------------------------------------------------
+    # ---------------------------------------------------------------------------
+    # Output
+    # ---------------------------------------------------------------------------
 
 
-output = {
-    "last_updated": run_now_utc.isoformat(),
-    "season": season,
-    "model_version": POWER_MODEL_VERSION,
-    "previous_games": previous_games,
+    output = {
+        "last_updated": run_now_utc.isoformat(),
+        "season": season,
+        "model_version": POWER_MODEL_VERSION,
+        "previous_games": previous_games,
 
-    # Existing field retained for the current page.
-    "data_source": "regularSeason",
+        # Existing field retained for the current page.
+        "data_source": "regularSeason",
 
-    "standings_sources": {
-        # Legacy meaning retained: the default/top-level table is Overall.
-        "power_index": "regularSeason",
-        "overall": "regularSeason",
-        "first_half": "firstHalf",
-        "second_half": "secondHalf",
-        "recent": "schedule_last_30_weighted",
-        "active_half": "currentHalf",
-        "remaining_schedule": "schedule_future_regular_season",
-    },
-
-    "season_state": {
-        "split_season": True,
-        "active_half": active_half,
-        "active_half_label": (
-            "First Half"
-            if active_half == 1
-            else "Second Half"
-            if active_half == 2
-            else "Unknown"
-        ),
-        "active_half_detection_method": (
-            active_half_detection_method
-        ),
-        "first_half_complete": active_half == 2,
-        "second_half_started": active_half == 2,
-        "league_timezone": LEAGUE_TIMEZONE_NAME,
-        "local_date": today.isoformat(),
-    },
-
-    "playoff_format": {
-        "berths_per_division": 2,
-        "first_berth": "first_half_champion",
-        "second_berth": (
-            "highest second-half winning percentage excluding "
-            "the first-half champion"
-        ),
-        "standings_measure": "winning_percentage",
-        "tiebreakers": [
-            "head_to_head_record_in_respective_half",
-            "overall_winning_percentage_last_20_games",
-            "overall_winning_percentage_last_21_plus_until_broken",
-        ],
-    },
-
-    "first_half_winners": first_half_winners,
-    "playoff_races": playoff_races,
-    "playoff_forecast": playoff_forecast,
-
-    "validation": {
-        "playoff_state_valid": playoff_state_valid,
-        "expected_team_count": expected_team_count,
-        "regular_season_team_count": regular_team_count,
-        "first_half_team_count": first_half_team_count,
-        "second_half_team_count": second_half_team_count,
-        "current_half_team_count": current_half_team_count,
-        "division_count": division_count,
-        "detected_divisions": sorted(detected_divisions),
-        "expected_divisions": sorted(EXPECTED_DIVISIONS),
-        "first_half_winner_count": first_half_winner_count,
-        "first_half_winner_divisions": sorted(
-            first_half_winner_divisions
-        ),
-        "unknown_division_teams": unknown_division_teams,
-        "playoff_warnings": playoff_validation_warnings,
-        "view_game_selection_warnings": view_validation_warnings,
-        "playoff_forecast_warnings": forecast_validation_warnings,
-        "warnings": validation_warnings,
-    },
-
-    "view_definitions": {
-        "overall": (
-            "All completed regular-season games for each team."
-        ),
-        "first_half": (
-            "Official first-half standings and each team's first "
-            "official first-half game count for schedule-based OWP."
-        ),
-        "second_half": (
-            "Official second-half standings and each team's most recent "
-            "official second-half game count for schedule-based OWP."
-        ),
-        "recent": (
-            "Each team's most recent up to 30 completed regular-season "
-            "games. The newest 18 games count at full weight. Games 19-30 "
-            "fade linearly from 12/13 weight down to 1/13, and game 31 and "
-            "older contribute zero to Recent Power."
-        ),
-    },
-
-    "trend_basis": (
-        "Within each view, rank arrows compare against that same view's "
-        "weekly baseline snapshot from Monday or the first available "
-        "snapshot of the current week."
-    ),
-
-    "power_delta_basis": (
-        "Within each view, Power delta compares against the same weekly "
-        "baseline snapshot used for that view's rank arrows."
-    ),
-
-    "comparison_snapshot": (
-        str(comparison_snapshot_path)
-        if comparison_snapshot_path else None
-    ),
-
-    "power_formula": {
-        "formula": (
-            "raw_power_score = 50% Run Differential Per Game "
-            "+ 25% Actual Winning Percentage "
-            "+ 25% Average Opponent Winning Percentage"
-        ),
-        "diff": (
-            "Run Differential Per Game = normalized run differential "
-            "per game within the selected view. Recent uses the 18-full + "
-            "12-game linear-fade weights."
-        ),
-        "actual_winning_percentage": (
-            "Actual Winning Percentage = normalized winning percentage "
-            "within the selected view. Recent uses the same linear-fade "
-            "game weights for the Power input."
-        ),
-        "opponent_strength": (
-            "Average Opponent Winning Percentage = opponents' winning "
-            "percentages within the same selected view after excluding games "
-            "against the team being evaluated, bounded-normalized against "
-            ".450 to .550"
-        ),
-    },
-
-    "power_smoothing": {
-        "enabled": True,
-        "data_change_driven": True,
-        "full_precision_state": True,
-        "default": {
-            "enabled": True,
-            "previous_weight": POWER_SMOOTHING_PREVIOUS_WEIGHT,
-            "raw_weight": POWER_SMOOTHING_RAW_WEIGHT,
+        "standings_sources": {
+            # Legacy meaning retained: the default/top-level table is Overall.
+            "power_index": "regularSeason",
+            "overall": "regularSeason",
+            "first_half": "firstHalf",
+            "second_half": "secondHalf",
+            "recent": "schedule_last_30_weighted",
+            "active_half": "currentHalf",
+            "remaining_schedule": "schedule_future_regular_season",
         },
-        "recent": get_view_smoothing_config("recent"),
-        "formula": (
-            "Overall, First Half, and Second Half smooth changed inputs as "
-            "previous_smoothed_power_score * 0.75 + raw_power_score * 0.25. "
-            "Recent uses no additional smoothing because its 18-game "
-            "full-weight core plus 12-game linear fade already provides "
-            "temporal smoothing."
-        ),
-        "state_note": (
-            "The internal smoothed_power_state is stored without display "
-            "rounding for smoothed views. Recent stores its current raw score "
-            "in the same field for schema compatibility. When the model version "
-            "changes, smoothed views reset to the new raw score instead of "
-            "blending incompatible model states."
-        ),
-    },
 
-    "power_compression": {
-        "enabled": True,
-        "center": POWER_COMPRESSION_CENTER,
-        "factor": POWER_COMPRESSION_FACTOR,
-        "formula": (
-            "power_score = 50 + "
-            "((smoothed_power_score - 50) * 0.75)"
-        ),
-        "note": (
-            "Compression is applied once after smoothing and is not fed "
-            "back into the next smoothing step."
-        ),
-    },
-
-    "power_delta": {
-        "enabled": True,
-        "neutral_threshold": 0,
-        "formula": (
-            "power_delta = power_score - comparison_power_score"
-        ),
-    },
-
-    "owp": {
-        "enabled": True,
-        "season_start_date": season_start_date,
-        "lower_bound": OWP_LOWER_BOUND,
-        "upper_bound": OWP_UPPER_BOUND,
-        "exclude_head_to_head": OWP_EXCLUDE_HEAD_TO_HEAD,
-        "empty_adjusted_record_fallback": ".500",
-        "formula": (
-            "For each selected team game, use that opponent's winning "
-            "percentage from the same view after excluding all games against "
-            "the team being evaluated, then average those opponent values. "
-            "Opponents remain weighted by games played. In Recent, opponent "
-            "records and each faced-opponent contribution use the same "
-            "18-full + 12-game linear-fade weights. If an opponent has no "
-            "independent games after the exclusion, use neutral .500. OWP "
-            "score is bounded-normalized so .450 = 0, .500 = 50, and "
-            ".550 = 100."
-        ),
-        # Legacy field retained for the current page/debug output.
-        "completed_games_used": len(completed_games),
-        "completed_regular_season_games_fetched": len(completed_games),
-    },
-
-    "recent_window": {
-        "version": RECENT_WEIGHTING_VERSION,
-        "max_games_per_team": RECENT_MAX_GAMES,
-        "full_weight_games": RECENT_FULL_WEIGHT_GAMES,
-        "fade_games": (
-            RECENT_MAX_GAMES - RECENT_FULL_WEIGHT_GAMES
-        ),
-        "weighting": "linear_fade",
-        "weight_formula": (
-            "rank newest-to-oldest as r=1,2,...; weight=1 for r<=18; "
-            "weight=(31-r)/13 for 19<=r<=30; weight=0 for r>=31"
-        ),
-        "effective_full_game_weight_at_max_window": round(
-            sum(
-                recent_game_weight(rank)
-                for rank in range(1, RECENT_MAX_GAMES + 1)
+        "season_state": {
+            "split_season": True,
+            "active_half": active_half,
+            "active_half_label": (
+                "First Half"
+                if active_half == 1
+                else "Second Half"
+                if active_half == 2
+                else "Unknown"
             ),
-            6,
+            "active_half_detection_method": (
+                active_half_detection_method
+            ),
+            "first_half_complete": active_half == 2,
+            "second_half_started": active_half == 2,
+            "league_timezone": LEAGUE_TIMEZONE_NAME,
+            "local_date": today.isoformat(),
+        },
+
+        "playoff_format": {
+            "berths_per_division": 2,
+            "first_berth": "first_half_champion",
+            "second_berth": (
+                "highest second-half winning percentage excluding "
+                "the first-half champion"
+            ),
+            "standings_measure": "winning_percentage",
+            "tiebreakers": [
+                "head_to_head_record_in_respective_half",
+                "overall_winning_percentage_last_20_games",
+                "overall_winning_percentage_last_21_plus_until_broken",
+            ],
+        },
+
+        "first_half_winners": first_half_winners,
+        "playoff_races": playoff_races,
+        "playoff_forecast": playoff_forecast,
+
+        "validation": {
+            "playoff_state_valid": playoff_state_valid,
+            "expected_team_count": expected_team_count,
+            "regular_season_team_count": regular_team_count,
+            "first_half_team_count": first_half_team_count,
+            "second_half_team_count": second_half_team_count,
+            "current_half_team_count": current_half_team_count,
+            "division_count": division_count,
+            "detected_divisions": sorted(detected_divisions),
+            "expected_divisions": sorted(EXPECTED_DIVISIONS),
+            "first_half_winner_count": first_half_winner_count,
+            "first_half_winner_divisions": sorted(
+                first_half_winner_divisions
+            ),
+            "unknown_division_teams": unknown_division_teams,
+            "playoff_warnings": playoff_validation_warnings,
+            "view_game_selection_warnings": view_validation_warnings,
+            "playoff_forecast_warnings": forecast_validation_warnings,
+            "warnings": validation_warnings,
+        },
+
+        "view_definitions": {
+            "overall": (
+                "All completed regular-season games for each team."
+            ),
+            "first_half": (
+                "Official first-half standings and each team's first "
+                "official first-half game count for schedule-based OWP."
+            ),
+            "second_half": (
+                "Official second-half standings and each team's most recent "
+                "official second-half game count for schedule-based OWP."
+            ),
+            "recent": (
+                "Each team's most recent up to 30 completed regular-season "
+                "games. The newest 18 games count at full weight. Games 19-30 "
+                "fade linearly from 12/13 weight down to 1/13, and game 31 and "
+                "older contribute zero to Recent Power."
+            ),
+        },
+
+        "trend_basis": (
+            "Within each view, rank arrows compare against that same view's "
+            "weekly baseline snapshot from Monday or the first available "
+            "snapshot of the current week."
         ),
-        "oldest_included_game_weight": round(
-            recent_game_weight(RECENT_MAX_GAMES),
-            6,
+
+        "power_delta_basis": (
+            "Within each view, Power delta compares against the same weekly "
+            "baseline snapshot used for that view's rank arrows."
         ),
-        "minimum_games_required": 0,
-        "rolling": True,
-        "display_fields": (
-            "Recent rows expose weighted_win_pct, weighted_rs, weighted_ra, "
-            "weighted_run_differential, and weighted OWP so the table can "
-            "display the same recency-weighted inputs used by Recent Power."
+
+        "comparison_snapshot": (
+            str(comparison_snapshot_path)
+            if comparison_snapshot_path else None
         ),
-    },
 
-    # New multi-view structure for the future tabbed interface.
-    "views": views,
+        "power_formula": {
+            "formula": (
+                "raw_power_score = 50% Run Differential Per Game "
+                "+ 25% Actual Winning Percentage "
+                "+ 25% Average Opponent Winning Percentage"
+            ),
+            "diff": (
+                "Run Differential Per Game = normalized run differential "
+                "per game within the selected view. Recent uses the 18-full + "
+                "12-game linear-fade weights."
+            ),
+            "actual_winning_percentage": (
+                "Actual Winning Percentage = normalized winning percentage "
+                "within the selected view. Recent uses the same linear-fade "
+                "game weights for the Power input."
+            ),
+            "opponent_strength": (
+                "Average Opponent Winning Percentage = opponents' winning "
+                "percentages within the same selected view after excluding games "
+                "against the team being evaluated, bounded-normalized against "
+                ".450 to .550"
+            ),
+        },
 
-    # Backward-compatible alias: the current site can continue reading teams.
-    "teams": teams,
-}
+        "power_smoothing": {
+            "enabled": True,
+            "data_change_driven": True,
+            "full_precision_state": True,
+            "default": {
+                "enabled": True,
+                "previous_weight": POWER_SMOOTHING_PREVIOUS_WEIGHT,
+                "raw_weight": POWER_SMOOTHING_RAW_WEIGHT,
+            },
+            "recent": get_view_smoothing_config("recent"),
+            "formula": (
+                "Overall, First Half, and Second Half smooth changed inputs as "
+                "previous_smoothed_power_score * 0.75 + raw_power_score * 0.25. "
+                "Recent uses no additional smoothing because its 18-game "
+                "full-weight core plus 12-game linear fade already provides "
+                "temporal smoothing."
+            ),
+            "state_note": (
+                "The internal smoothed_power_state is stored without display "
+                "rounding for smoothed views. Recent stores its current raw score "
+                "in the same field for schema compatibility. When the model version "
+                "changes, smoothed views reset to the new raw score instead of "
+                "blending incompatible model states."
+            ),
+        },
 
-OUTPUT_PATH.parent.mkdir(exist_ok=True)
-HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+        "power_compression": {
+            "enabled": True,
+            "center": POWER_COMPRESSION_CENTER,
+            "factor": POWER_COMPRESSION_FACTOR,
+            "formula": (
+                "power_score = 50 + "
+                "((smoothed_power_score - 50) * 0.75)"
+            ),
+            "note": (
+                "Compression is applied once after smoothing and is not fed "
+                "back into the next smoothing step."
+            ),
+        },
 
-with OUTPUT_PATH.open("w", encoding="utf-8") as f:
-    json.dump(output, f, indent=2)
+        "power_delta": {
+            "enabled": True,
+            "neutral_threshold": 0,
+            "formula": (
+                "power_delta = power_score - comparison_power_score"
+            ),
+        },
 
-history_path = HISTORY_DIR / f"{today.isoformat()}.json"
+        "owp": {
+            "enabled": True,
+            "season_start_date": season_start_date,
+            "lower_bound": OWP_LOWER_BOUND,
+            "upper_bound": OWP_UPPER_BOUND,
+            "exclude_head_to_head": OWP_EXCLUDE_HEAD_TO_HEAD,
+            "empty_adjusted_record_fallback": ".500",
+            "formula": (
+                "For each selected team game, use that opponent's winning "
+                "percentage from the same view after excluding all games against "
+                "the team being evaluated, then average those opponent values. "
+                "Opponents remain weighted by games played. In Recent, opponent "
+                "records and each faced-opponent contribution use the same "
+                "18-full + 12-game linear-fade weights. If an opponent has no "
+                "independent games after the exclusion, use neutral .500. OWP "
+                "score is bounded-normalized so .450 = 0, .500 = 50, and "
+                ".550 = 100."
+            ),
+            # Legacy field retained for the current page/debug output.
+            "completed_games_used": len(completed_games),
+            "completed_regular_season_games_fetched": len(completed_games),
+        },
 
-with history_path.open("w", encoding="utf-8") as f:
-    json.dump(output, f, indent=2)
+        "recent_window": {
+            "version": RECENT_WEIGHTING_VERSION,
+            "max_games_per_team": RECENT_MAX_GAMES,
+            "full_weight_games": RECENT_FULL_WEIGHT_GAMES,
+            "fade_games": (
+                RECENT_MAX_GAMES - RECENT_FULL_WEIGHT_GAMES
+            ),
+            "weighting": "linear_fade",
+            "weight_formula": (
+                "rank newest-to-oldest as r=1,2,...; weight=1 for r<=18; "
+                "weight=(31-r)/13 for 19<=r<=30; weight=0 for r>=31"
+            ),
+            "effective_full_game_weight_at_max_window": round(
+                sum(
+                    recent_game_weight(rank)
+                    for rank in range(1, RECENT_MAX_GAMES + 1)
+                ),
+                6,
+            ),
+            "oldest_included_game_weight": round(
+                recent_game_weight(RECENT_MAX_GAMES),
+                6,
+            ),
+            "minimum_games_required": 0,
+            "rolling": True,
+            "display_fields": (
+                "Recent rows expose weighted_win_pct, weighted_rs, weighted_ra, "
+                "weighted_run_differential, and weighted OWP so the table can "
+                "display the same recency-weighted inputs used by Recent Power."
+            ),
+        },
 
-print(f"\nWrote {OUTPUT_PATH}")
-print(f"Wrote {history_path}")
-print(f"Season: {season}")
-print(f"Model version: {POWER_MODEL_VERSION}")
-print(f"Active half: {active_half}")
-print(f"Active-half detection: {active_half_detection_method}")
-print(f"Detected divisions: {sorted(detected_divisions)}")
-print(f"First-half winners found: {first_half_winner_count}")
-print(
-    "First-half winner divisions: "
-    f"{sorted(first_half_winner_divisions)}"
-)
-print(f"Playoff state valid: {playoff_state_valid}")
-print(
-    "Playoff forecast status: "
-    f"{playoff_forecast.get('status')}"
-)
-print(
-    "Remaining regular-season games: "
-    f"{len(remaining_games)}"
-)
-print(
-    "Playoff forecast simulations: "
-    f"{playoff_forecast.get('simulations', 0)}"
-)
+        # New multi-view structure for the future tabbed interface.
+        "views": views,
 
-for view_key in VIEW_CONFIG:
-    view = views[view_key]
+        # Backward-compatible alias: the current site can continue reading teams.
+        "teams": teams,
+    }
+
+    OUTPUT_PATH.parent.mkdir(exist_ok=True)
+    HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+
+    with OUTPUT_PATH.open("w", encoding="utf-8") as f:
+        json.dump(output, f, indent=2)
+
+    history_path = HISTORY_DIR / f"{today.isoformat()}.json"
+
+    with history_path.open("w", encoding="utf-8") as f:
+        json.dump(output, f, indent=2)
+
+    print(f"\nWrote {OUTPUT_PATH}")
+    print(f"Wrote {history_path}")
+    print(f"Season: {season}")
+    print(f"Model version: {POWER_MODEL_VERSION}")
+    print(f"Active half: {active_half}")
+    print(f"Active-half detection: {active_half_detection_method}")
+    print(f"Detected divisions: {sorted(detected_divisions)}")
+    print(f"First-half winners found: {first_half_winner_count}")
     print(
-        f"View {view_key}: "
-        f"{len(view['teams'])} teams, "
-        f"{view['unique_games_selected']} unique selected games, "
-        f"data_changed={view['data_changed_since_previous_run']}"
+        "First-half winner divisions: "
+        f"{sorted(first_half_winner_divisions)}"
+    )
+    print(f"Playoff state valid: {playoff_state_valid}")
+    print(
+        "Playoff forecast status: "
+        f"{playoff_forecast.get('status')}"
+    )
+    print(
+        "Remaining regular-season games: "
+        f"{len(remaining_games)}"
+    )
+    print(
+        "Playoff forecast simulations: "
+        f"{playoff_forecast.get('simulations', 0)}"
     )
 
-if validation_warnings:
-    print("Validation warnings:")
+    for view_key in VIEW_CONFIG:
+        view = views[view_key]
+        print(
+            f"View {view_key}: "
+            f"{len(view['teams'])} teams, "
+            f"{view['unique_games_selected']} unique selected games, "
+            f"data_changed={view['data_changed_since_previous_run']}"
+        )
 
-    for warning in validation_warnings:
-        print(f"- {warning}")
+    if validation_warnings:
+        print("Validation warnings:")
 
-print(f"Teams written to legacy alias: {len(teams)}")
-print(f"Previous games written: {len(previous_games)}")
-print(
-    "Completed regular-season games fetched: "
-    f"{len(completed_games)}"
-)
-print(f"Last updated: {output['last_updated']}")
+        for warning in validation_warnings:
+            print(f"- {warning}")
+
+    print(f"Teams written to legacy alias: {len(teams)}")
+    print(f"Previous games written: {len(previous_games)}")
+    print(
+        "Completed regular-season games fetched: "
+        f"{len(completed_games)}"
+    )
+    print(f"Last updated: {output['last_updated']}")
