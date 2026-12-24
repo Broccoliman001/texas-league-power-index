@@ -52,8 +52,16 @@ def normalize_schedule(payload, ids, season):
                 continue
             pk, a_score, h_score = raw.get("gamePk"), away.get("score"), home.get("score")
             require(type(pk) is int and a != h, "Invalid game identity")
-            require(type(a_score) is int and type(h_score) is int and min(a_score, h_score) >= 0
-                    and a_score != h_score, f"Invalid final score for {pk}")
+            # The live updater excludes final-labelled records lacking a
+            # complete score, but retains scored ties. Reconcile exact game
+            # and input fingerprints below so no game can silently disappear.
+            if a_score is None or h_score is None:
+                print(f"Skipping final without complete score: gamePk={pk}; status={raw.get('status', {}).get('detailedState')}")
+                continue
+            require(type(a_score) is int and type(h_score) is int and min(a_score, h_score) >= 0,
+                    f"Invalid score for {pk}: {a_score!r}, {h_score!r}")
+            if a_score == h_score:
+                print(f"Retaining scored tie: gamePk={pk}; score={a_score}-{h_score}")
             game_date = date_string(block["date"])
             available = [game_date]
             for key in ("officialDate", "gameDate", "resumeDate", "resumeGameDate", "resumptionDate", "rescheduleDate"):

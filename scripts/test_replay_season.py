@@ -66,6 +66,10 @@ class ReplayTests(unittest.TestCase):
                          "home": {"team": {"id": 2}, "score": 2}}}
         payload = {"dates": [{"date": "2026-04-03", "games": [raw, copy.deepcopy(raw),
                     {**raw, "gamePk": 2, "gameType": "P"}]}]}
+        missing = copy.deepcopy(raw)
+        missing["gamePk"] = 3
+        missing["teams"]["home"].pop("score")
+        payload["dates"][0]["games"].append(missing)
         result = replay.normalize_schedule(payload, set(TEAMS), 2026)
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["available_date"], "2026-04-04")
