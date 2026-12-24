@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: texas-league-standings
+  cancel-in-progress: false
+
 jobs:
   update-standings:
     runs-on: ubuntu-latest
@@ -24,6 +28,12 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt 
         
+      - name: Validate archive safeguards
+        run: python scripts/test_archive_completed_season.py
+
+      - name: Archive completed seasons
+        run: python scripts/archive_completed_season.py
+
       - name: Run standings update script 
         run: python scripts/update_standings.py
         
@@ -31,4 +41,4 @@ jobs:
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
           commit_message: "Update standings data"
-          file_pattern: data/standings.json data/history/*.json
+          file_pattern: data
