@@ -12,8 +12,11 @@ Training games: 341; test games: 345.
 |---|---:|---:|---:|---:|
 | overall_win_pct | 0.68592 | 0.24642 | 56.52% | 1.04175 |
 | overall_no_owp | 0.68873 | 0.24780 | 55.07% | 1.05089 |
+| overall_owp_ablation_0 | 0.68882 | 0.24785 | 55.07% | 1.05124 |
 | overall_balanced | 0.68939 | 0.24813 | 55.07% | 1.05441 |
+| overall_owp_ablation_10 | 0.68944 | 0.24816 | 55.65% | 1.05384 |
 | overall_prior_0 | 0.68974 | 0.24831 | 55.36% | 1.05507 |
+| overall_owp_ablation_15 | 0.68992 | 0.24839 | 55.36% | 1.05593 |
 | overall_smooth_90 | 0.69004 | 0.24846 | 55.36% | 1.05714 |
 | overall_rd_heavy | 0.69016 | 0.24851 | 54.78% | 1.05653 |
 | overall_reduced_owp | 0.69018 | 0.24852 | 55.07% | 1.05694 |
@@ -37,9 +40,12 @@ Training games: 341; test games: 345.
 | active_half_current | 0.69679 | 0.25166 | 53.62% | 1.07103 |
 | live_matchup_extended | 0.69690 | 0.25171 | 51.01% | 1.06684 |
 | recent_no_owp | 0.69897 | 0.25269 | 55.36% | 1.06974 |
+| recent_owp_ablation_0 | 0.69909 | 0.25274 | 55.65% | 1.07003 |
+| recent_owp_ablation_10 | 0.70078 | 0.25352 | 54.78% | 1.08203 |
 | recent_run_diff | 0.70122 | 0.25376 | 52.75% | 1.07776 |
 | recent_rd_heavy | 0.70153 | 0.25387 | 54.78% | 1.08433 |
 | recent_balanced | 0.70163 | 0.25391 | 51.88% | 1.09622 |
+| recent_owp_ablation_15 | 0.70173 | 0.25396 | 53.04% | 1.08983 |
 | recent_reduced_owp | 0.70199 | 0.25408 | 53.04% | 1.09058 |
 | recent_current | 0.70354 | 0.25481 | 51.88% | 1.10832 |
 | recent_z_components | 0.70400 | 0.25496 | 52.75% | 1.11552 |
@@ -56,19 +62,24 @@ Training games: 686; test games: 688.
 |---|---:|---:|---:|---:|
 | recent_win_pct | 0.68703 | 0.24697 | 51.60% | 0.99973 |
 | recent_no_owp | 0.68788 | 0.24739 | 51.31% | 1.00338 |
+| recent_owp_ablation_0 | 0.68792 | 0.24741 | 51.60% | 1.00359 |
 | overall_win_pct | 0.68805 | 0.24749 | 51.60% | 1.01667 |
 | overall_z_components | 0.68806 | 0.24747 | 53.63% | 1.01224 |
 | overall_balanced | 0.68825 | 0.24758 | 54.36% | 1.01592 |
 | overall_no_owp | 0.68832 | 0.24761 | 53.05% | 1.01386 |
+| overall_owp_ablation_0 | 0.68835 | 0.24762 | 53.20% | 1.01386 |
 | overall_prior_30 | 0.68844 | 0.24767 | 53.20% | 1.01488 |
+| overall_owp_ablation_10 | 0.68846 | 0.24768 | 54.22% | 1.01484 |
 | overall_owp_0.4_0.6 | 0.68846 | 0.24768 | 54.51% | 1.01625 |
 | overall_owp_0.475_0.525 | 0.68850 | 0.24769 | 53.49% | 1.01346 |
+| overall_owp_ablation_15 | 0.68851 | 0.24770 | 54.80% | 1.01533 |
 | overall_pythag | 0.68853 | 0.24770 | 54.36% | 1.01253 |
 | overall_reduced_owp | 0.68858 | 0.24774 | 54.36% | 1.01531 |
 | overall_current | 0.68858 | 0.24774 | 53.78% | 1.01618 |
 | overall_rd_heavy | 0.68866 | 0.24777 | 54.36% | 1.01482 |
 | overall_smooth_25 | 0.68868 | 0.24779 | 53.34% | 1.01638 |
 | overall_smooth_50 | 0.68878 | 0.24784 | 53.78% | 1.01687 |
+| recent_owp_ablation_10 | 0.68893 | 0.24790 | 52.33% | 1.00804 |
 | overall_run_diff | 0.68895 | 0.24791 | 53.63% | 1.01403 |
 | recent_run_diff | 0.68895 | 0.24791 | 52.18% | 1.00822 |
 | overall_prior_0 | 0.68895 | 0.24791 | 54.36% | 1.01865 |
@@ -78,6 +89,7 @@ Training games: 686; test games: 688.
 | blend_half_0 | 0.68914 | 0.24801 | 51.60% | 1.01264 |
 | recent_rd_heavy | 0.68920 | 0.24804 | 52.03% | 1.00923 |
 | active_half_current | 0.68925 | 0.24807 | 53.05% | 1.01036 |
+| recent_owp_ablation_15 | 0.68951 | 0.24819 | 51.89% | 1.01051 |
 | recent_reduced_owp | 0.68960 | 0.24823 | 51.74% | 1.01087 |
 | overall_smooth_90 | 0.68973 | 0.24831 | 53.78% | 1.02064 |
 | recent_balanced | 0.68989 | 0.24838 | 52.33% | 1.01196 |
@@ -100,6 +112,7 @@ Training games: 1374; test games: 686.
 |---|---:|---:|---:|---:|
 | overall_prior_0 | 0.68710 | 0.24699 | 55.54% | 1.02661 |
 | recent_no_owp | 0.68745 | 0.24717 | 54.08% | 1.02386 |
+| recent_owp_ablation_0 | 0.68746 | 0.24717 | 54.08% | 1.02389 |
 | overall_win_pct | 0.68751 | 0.24721 | 52.19% | 1.02938 |
 | overall_balanced | 0.68756 | 0.24722 | 53.64% | 1.02595 |
 | blend_half_0 | 0.68769 | 0.24728 | 53.35% | 1.02420 |
@@ -111,14 +124,19 @@ Training games: 1374; test games: 686.
 | overall_owp_0.475_0.525 | 0.68787 | 0.24737 | 55.39% | 1.02578 |
 | blend_half_35 | 0.68787 | 0.24738 | 53.50% | 1.02400 |
 | overall_smooth_25 | 0.68794 | 0.24741 | 54.52% | 1.02548 |
+| overall_owp_ablation_15 | 0.68801 | 0.24745 | 54.08% | 1.02803 |
+| recent_owp_ablation_10 | 0.68803 | 0.24745 | 54.81% | 1.02611 |
 | overall_reduced_owp | 0.68809 | 0.24748 | 54.52% | 1.02825 |
 | recent_rd_heavy | 0.68813 | 0.24750 | 54.37% | 1.02661 |
+| overall_owp_ablation_10 | 0.68814 | 0.24751 | 53.50% | 1.02916 |
 | overall_z_components | 0.68816 | 0.24751 | 54.37% | 1.02803 |
 | overall_smooth_50 | 0.68816 | 0.24752 | 54.52% | 1.02611 |
 | recent_window_24_42 | 0.68826 | 0.24756 | 53.79% | 1.02924 |
 | overall_no_owp | 0.68833 | 0.24760 | 52.77% | 1.03103 |
+| overall_owp_ablation_0 | 0.68836 | 0.24762 | 52.92% | 1.03111 |
 | overall_rd_heavy | 0.68836 | 0.24762 | 53.79% | 1.02976 |
 | overall_smooth_75 | 0.68846 | 0.24766 | 54.52% | 1.02768 |
+| recent_owp_ablation_15 | 0.68848 | 0.24767 | 53.94% | 1.02807 |
 | blend_half_70 | 0.68851 | 0.24770 | 53.06% | 1.02621 |
 | recent_reduced_owp | 0.68851 | 0.24769 | 54.08% | 1.02823 |
 | recent_z_components | 0.68855 | 0.24771 | 53.64% | 1.03019 |
@@ -139,5 +157,6 @@ Training games: 1374; test games: 686.
 
 Selected using 2025 test only: **recent_win_pct**.
 See results.json for paired week-bootstrap intervals, candidate definitions, calibration bins, provenance and missing seasons.
+Follow-up OWP ablations hold the 2:1 run differential-to-win% ratio fixed. They and paired contrasts are exploratory and not multiplicity-adjusted.
 These historical tests do not establish that a formula change will improve future seasons; validate prospectively in 2027.
 Weekly matchup blocks approximate series, not official series records. The live matchup extension is evaluated in the first half for research only.
