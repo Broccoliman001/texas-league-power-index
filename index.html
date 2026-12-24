@@ -1564,6 +1564,7 @@
           </li>
 
         </ul>
+        <p id="recent-formula-note">Recent uses the weights stored with the selected season.</p>
 
         <div class="score-callout">
 
@@ -1807,7 +1808,7 @@
     };
 
     const formatOneDecimal = value => {
-      const numericValue = Number(value);
+      const numericValue = value == null ? NaN : Number(value);
 
       return Number.isFinite(numericValue)
         ? numericValue.toFixed(1)
@@ -1815,7 +1816,7 @@
     };
 
     const formatWeightPercent = value => {
-      const numericValue = Number(value);
+      const numericValue = value == null ? NaN : Number(value);
 
       return Number.isFinite(numericValue)
         ? `${Math.round(numericValue * 100)}%`
@@ -1832,17 +1833,16 @@
 
       const forecast = data?.playoff_forecast;
 
-      if (
-        !forecast?.enabled ||
-        forecast.status !== "active"
-      ) {
-        container.innerHTML = "";
+      if (!forecast?.enabled || forecast.status !== "active") {
+        container.innerHTML = forecast?.status === "unavailable" && forecast.note
+          ? `<p class="forecast-caution">Forecast unavailable: ${escapeHtml(forecast.note)}</p>`
+          : "";
         return;
       }
 
       const simulations = Number(forecast.simulations);
       const remainingGames = Number(
-        forecast.remaining_regular_season_games
+        forecast.remaining_active_half_games ?? forecast.remaining_regular_season_games
       );
 
       const weights =
@@ -1861,11 +1861,15 @@
         : "Current";
 
       const homeFieldText = Number.isFinite(homeFieldPct)
-        ? ` Current-season home field is estimated at ${(homeFieldPct * 100).toFixed(1)}%.`
+        ? ` Baseline home-win probability is ${(homeFieldPct * 100).toFixed(1)}%.`
         : "";
-
-      const provisional =
-        forecast.calibration_status === "provisional_not_backtested";
+      const weightText = Object.entries(weights)
+        .filter(([, weight]) => Number(weight) > 0)
+        .map(([key, weight]) => `${({recent:"Recent", overall:"Overall", second_half:"Second Half", first_half:"First Half"})[key] || key} (${formatWeightPercent(weight)})`)
+        .join(" + ");
+      const firstHalf = Number(forecast.active_half ?? data.season_state?.active_half) === 1;
+      const provisional = forecast.calibration_status === "provisional_not_backtested";
+      const gameCalibrated = forecast.calibration_status === "game_level_backtested_berth_validation_pending";
 
       container.innerHTML = `
         <div class="forecast-explainer">
@@ -1877,15 +1881,10 @@
             </strong>
 
             <p>
-              Forecast strength blends Recent
-              (${escapeHtml(formatWeightPercent(weights.recent))}),
-              Second Half
-              (${escapeHtml(formatWeightPercent(weights.second_half))}),
-              and Overall
-              (${escapeHtml(formatWeightPercent(weights.overall))})
-              team-strength signals. Each remaining matchup is simulated using
-              the two teams' comparative forecast strength plus home field, and
-              tied finishes are resolved with the official MiLB tiebreak order.
+              Forecast strength blends ${escapeHtml(weightText)}.
+              Each remaining matchup in the active half is simulated using comparative
+              strength plus home field. ${firstHalf ? "These odds are for the first-half berth only, not eventual playoff qualification." : "First-half winners are excluded from the remaining berth race."}
+              ${gameCalibrated ? "Early-season strength is shrunk toward neutral; game probabilities were historically calibrated." : ""}
               ${escapeHtml(homeFieldText)}
             </p>
 
@@ -1898,7 +1897,7 @@
             </strong>
 
             <span>
-              ${escapeHtml(gamesLabel)} league games remaining
+              ${escapeHtml(gamesLabel)} league games remaining in the active half
             </span>
 
           </div>
@@ -1914,7 +1913,7 @@
                 model estimates, not official odds.
               </p>
             `
-            : ""
+            : gameCalibrated ? `<p class="forecast-caution">Game-level calibration was backtested on 2024–2026 results; berth-level probabilities are still model estimates and need prospective validation.</p>` : ""
         }
       `;
     };
@@ -1937,6 +1936,7 @@
 
       const hasForecast = eligibleTeams.some(team => {
         return (
+          team.forecast_strength != null && team.open_berth_probability != null &&
           Number.isFinite(Number(team.forecast_strength)) &&
           Number.isFinite(Number(team.open_berth_probability))
         );
@@ -2014,7 +2014,7 @@
             const oddsDisplay =
               team.open_berth_probability_display ||
               (
-                Number.isFinite(Number(team.open_berth_probability))
+                team.open_berth_probability != null && Number.isFinite(Number(team.open_berth_probability))
                   ? `${(
                       Number(team.open_berth_probability) * 100
                     ).toFixed(1)}%`
@@ -2022,7 +2022,7 @@
               );
 
             const expectedRecord =
-              team.expected_final_second_half_record || "Unavailable";
+              team.expected_final_active_half_record || team.expected_final_second_half_record || "Unavailable";
 
             const forecastCells = hasForecast
               ? `
@@ -2038,7 +2038,7 @@
                 <td>
                   <span
                     class="playoff-odds"
-                    title="Model-estimated chance to earn the open berth. Expected final second-half record: ${escapeHtml(expectedRecord)}"
+                    title="Model-estimated chance to earn the open berth. Expected final active-half record: ${escapeHtml(expectedRecord)}"
                   >
                     ${escapeHtml(oddsDisplay)}
                   </span>
@@ -2097,7 +2097,7 @@
           ? `
             <th scope="col">
               <abbr
-                title="Comparative current-strength forecast blended from Recent, Second Half, and Overall Power signals"
+                title="Comparative calibrated current-strength estimate; not a winning percentage"
               >
                 Fcast
               </abbr>
@@ -2830,6 +2830,17 @@
             archiveLink.style.marginLeft = "0.5em";
             notice.appendChild(archiveLink);
           }
+        }
+
+        const recentWeights = data.power_formula?.weights_by_view?.recent || {diff: .50, win_pct: .25, owp: .25};
+        document.getElementById("recent-formula-note").textContent =
+          "Overall and both half-season views use the weights above. Recent Power uses " +
+          formatWeightPercent(recentWeights.diff) + " run differential, " +
+          formatWeightPercent(recentWeights.win_pct) + " winning percentage, and " +
+          formatWeightPercent(recentWeights.owp) + " opponent strength.";
+        if (!isArchived && data.season_state?.no_completed_games) {
+          notice.hidden = false;
+          notice.textContent = "Opening Day · No completed games yet. Power ratings are neutral; the first-half forecast reflects the schedule and baseline home field.";
         }
 
         const updated = new Date(data.last_updated);
