@@ -73,6 +73,9 @@ def run():
                 mobile.screenshot(path=SHOTS / "mobile.png", full_page=True)
                 assert mobile.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 assert mobile.locator("#league-chart").bounding_box()["width"] < 390
+                assert mobile.locator(".table-wrap").evaluate("(e)=>e.scrollWidth<=e.clientWidth")
+                assert mobile.locator("#league-rows .mobile-cell-label").first.is_visible()
+                assert all(mobile.locator("#league-rows tr").first.locator("td").nth(i).bounding_box()["x"] < 390 for i in range(6))
                 mobile.locator('[data-scope="South"]').click()
                 assert mobile.locator("#league-rows tr").count() == 5
                 mobile.locator("#team-select").select_option("260")

@@ -2,8 +2,9 @@
    not a second implementation of the model. No external chart dependencies. */
 (function () {
   "use strict";
-  const COLORS = ["#f59e0b", "#38bdf8", "#f87171", "#34d399", "#c084fc",
-    "#e2e8f0", "#f472b6", "#a3e635", "#2dd4bf", "#fb923c"];
+  const COLORS = ["#fbbf24", "#38bdf8", "#f87171", "#22c55e", "#c084fc",
+    "#e2e8f0", "#f472b6", "#a3e635", "#2dd4bf", "#f97316"];
+  const SHORT_LABELS = {237:"RockHounds",260:"Drillers",440:"Cardinals",482:"Hooks",510:"Missions",540:"RoughRiders",574:"Travelers",1350:"Naturals",3898:"Wind Surge",5368:"Sod Poodles"};
   const number = (v, digits = 1) => Number.isFinite(v) ? v.toFixed(digits) : "—";
   const pct = v => Number.isFinite(v) ? (v * 100).toFixed(1) + "%" : "—";
   const signed = v => Number.isFinite(v) ? (v > 0 ? "+" : "") + number(v, 2) : "—";
@@ -220,7 +221,9 @@
     for (const team of selectedScope()) {
       const button = el("button");
       button.type = "button";
-      button.append(swatch(team.color), document.createTextNode(team.team));
+      button.append(swatch(team.color), el("span", team.team, "legend-full"),
+        el("span", SHORT_LABELS[team.team_id] || team.team, "legend-short"));
+      button.setAttribute("aria-label", team.team);
       button.setAttribute("aria-pressed", String(state.visible.has(team.team_id)));
       button.addEventListener("click", () => {
         if (state.visible.has(team.team_id)) {
@@ -243,8 +246,8 @@
       return rank(a) - rank(b) || a.team.localeCompare(b.team);
     });
     for (const t of sorted) {
-      const row = el("tr");
-      const teamCell = el("td");
+      const row = el("tr"); row.setAttribute("role", "row");
+      const teamCell = el("td"); teamCell.setAttribute("role", "cell");
       const button = el("button", t.team, "team-link"); button.type = "button";
       button.setAttribute("aria-label", "Explore " + t.team + " peak");
       button.addEventListener("click", () => {
@@ -255,11 +258,16 @@
       });
       teamCell.append(swatch(t.color), button); row.append(teamCell);
       const r = data.rows[t.team_id].recent, day = r[state.leagueIndex], peak = data.peaks[t.team_id];
-      row.append(el("td", day ? "#" + day.rank : "—"),
-        el("td", day ? number(day.power_score) : "—"),
-        el("td", peak ? number(peak.row.power_score) : "—", "peak-score"),
-        el("td", peak ? dateText(data.dates[peak.index]) : "—"),
-        el("td", number(r.at(-1)?.power_score)));
+      for (const [label,value,className] of [
+        ["Rank",day ? "#" + day.rank : "—"],
+        ["Recent",day ? number(day.power_score) : "—"],
+        ["Peak",peak ? number(peak.row.power_score) : "—","peak-score"],
+        ["Peak date",peak ? dateText(data.dates[peak.index]) : "—"],
+        ["Final",number(r.at(-1)?.power_score)]]) {
+        const cell = el("td",value,className); cell.setAttribute("role","cell");
+        const mobileLabel = el("span",label,"mobile-cell-label"); mobileLabel.setAttribute("aria-hidden","true");
+        cell.prepend(mobileLabel); row.append(cell);
+      }
       body.append(row);
     }
     drawLeague();

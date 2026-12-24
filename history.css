@@ -115,3 +115,27 @@ td.peak-score { color: var(--accent); font-weight: bold; }
   .component { grid-template-columns: 120px 1fr 34px; gap: 6px; }
 }
 @media(prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+.legend-short, .mobile-cell-label { display: none; }
+@media(max-width: 600px) {
+  .legend-full { display: none; }
+  .legend-short { display: inline; }
+  .legend { gap: 5px; }
+  .legend button { padding: 5px 8px; }
+  .table-wrap { overflow: visible; }
+  table, caption, tbody { display: block; width: 100%; }
+  table { white-space: normal; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  tbody tr {
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 1px; border-bottom: 1px solid #263348; padding: 8px 5px 9px;
+  }
+  tbody tr:last-child { border-bottom: 0; }
+  tbody td { padding: 4px 3px 0; text-align: center; border: 0; font-size: .83rem; white-space: nowrap; }
+  tbody td:first-child { grid-column: 1 / -1; padding: 0 4px 4px; text-align: left; }
+  .mobile-cell-label { display: block; font-size: .7rem; font-weight: normal; color: var(--muted); }
+  caption { white-space: normal; }
+}
+@media(max-width: 350px) {
+  tbody tr { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}

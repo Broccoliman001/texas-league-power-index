@@ -47,10 +47,10 @@
         <p class="chart-hint">Select a date with the slider or tap the chart. Dashed early segments have fewer than 18 games; the vertical divider marks the start of the second half.</p>
       </div>
       <div class="table-wrap" role="region" aria-label="Selected day and season peak rankings" tabindex="0">
-        <table>
+        <table role="table">
           <caption id="league-table-caption">Selected day and season peak</caption>
-          <thead><tr><th scope="col">Team</th><th scope="col">Rank on day</th><th scope="col">Recent</th><th scope="col">Peak Recent</th><th scope="col">Peak date</th><th scope="col">Final Recent</th></tr></thead>
-          <tbody id="league-rows"></tbody>
+          <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Team</th><th role="columnheader" scope="col">Rank on day</th><th role="columnheader" scope="col">Recent</th><th role="columnheader" scope="col">Peak Recent</th><th role="columnheader" scope="col">Peak date</th><th role="columnheader" scope="col">Final Recent</th></tr></thead>
+          <tbody id="league-rows" role="rowgroup"></tbody>
         </table>
       </div>
       <p class="table-note">Peak = highest displayed Recent Power after the team has played at least 18 games (earliest occurrence if tied). Click a team to explore its peak. Ranks always refer to all 10 clubs, not a filtered division.</p>
