@@ -3452,9 +3452,9 @@ if previous_snapshot and previous_snapshot.get("season") != season:
         and prior_standings and prior_standings.get("season") == prior_season
     ):
         raise RuntimeError(f"Season {prior_season} must be archived before rollover")
-    previous_snapshot = None
+    previous_snapshot = {}
 if comparison_snapshot and comparison_snapshot.get("season") != season:
-    comparison_snapshot = None
+    comparison_snapshot = {}
     comparison_snapshot_path = None
 
 if comparison_snapshot_path:
