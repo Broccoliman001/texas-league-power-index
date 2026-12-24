@@ -347,12 +347,10 @@ def count_standings_teams(data):
 
 
 def resolve_season(today):
-    candidate_seasons = [today.year]
+    candidate_seasons = [today.year, today.year - 1]
 
-    # During the offseason before a new schedule is populated, continue using
-    # the most recent completed season rather than producing an empty page.
-    if today.month <= 3:
-        candidate_seasons.append(today.year - 1)
+    # Do not roll over to an empty preseason standings table. The prior
+    # completed season remains available until real results are recorded.
 
     last_data = None
 
@@ -365,7 +363,11 @@ def resolve_season(today):
 
         last_data = data
 
-        if count_standings_teams(data) > 0:
+        if count_standings_teams(data) == 10 and any(
+            int(team.get("wins", 0) or 0) + int(team.get("losses", 0) or 0) > 0
+            for division in data.get("records", [])
+            for team in division.get("teamRecords", [])
+        ):
             return season, data
 
     raise RuntimeError(
@@ -3370,6 +3372,21 @@ run_now_local = run_now_utc.astimezone(LEAGUE_TIMEZONE)
 today = run_now_local.date()
 
 season, regular_season_data = resolve_season(today)
+
+# Completed archives are immutable. Keep the current dashboard untouched
+# during offseason fallback (including API outages after rollover).
+archive_path = Path("data/archive") / str(season) / "manifest.json"
+if archive_path.is_file():
+    archive_manifest = json.loads(archive_path.read_text(encoding="utf-8"))
+    archive_standings_path = archive_path.with_name("standings.json")
+    if (
+        archive_manifest.get("season") == season
+        and archive_manifest.get("status") == "complete"
+        and archive_standings_path.is_file()
+    ):
+        print(f"Season {season} is archived; no live data or snapshots written.")
+        raise SystemExit(0)
+
 season_start_date = f"{season}-01-01"
 
 first_half_data = fetch_standings(
@@ -3420,6 +3437,13 @@ team_playoff_state = build_team_playoff_state(playoff_races)
 comparison_snapshot_path = find_comparison_snapshot(today)
 comparison_snapshot = load_json_file(comparison_snapshot_path)
 previous_snapshot = load_json_file(OUTPUT_PATH)
+
+# Never carry a prior year's rating/smoothing state into a new season.
+if previous_snapshot and previous_snapshot.get("season") != season:
+    previous_snapshot = None
+if comparison_snapshot and comparison_snapshot.get("season") != season:
+    comparison_snapshot = None
+    comparison_snapshot_path = None
 
 if comparison_snapshot_path:
     print(
