@@ -148,6 +148,25 @@
       content: "•";
     }
 
+    .season-navigation {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 8px 12px;
+      margin-top: 16px;
+    }
+    .season-navigation a {
+      color: inherit;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .season-navigation a[aria-current="page"] {
+      font-weight: 700;
+      text-decoration: none;
+    }
+    #archive-notice { margin-top: 8px; }
+
     .updated-time {
       color: var(--text-muted);
       font-size: 0.92rem;
@@ -1106,6 +1125,13 @@
       >
         Last updated: loading...
       </p>
+
+      <nav class="season-navigation" aria-label="Season navigation">
+        <a id="season-live" href="./">Current season</a>
+        <span aria-hidden="true">·</span>
+        <a id="season-2026" href="?season=2026">2026 Archive</a>
+      </nav>
+      <p id="archive-notice" class="updated-time" hidden></p>
 
     </header>
 
@@ -2743,7 +2769,15 @@
 
     configureViewTabs();
 
-    fetch("data/standings.json")
+    const requestedSeason = new URLSearchParams(window.location.search).get("season");
+    const archivedSeason = requestedSeason === "2026" ? 2026 : null;
+    const standingsPath = archivedSeason
+      ? "data/archive/2026/standings.json"
+      : "data/standings.json";
+    document.getElementById(archivedSeason ? "season-2026" : "season-live")
+      .setAttribute("aria-current", "page");
+
+    fetch(standingsPath)
       .then(response => {
         if (!response.ok) {
           throw new Error(
@@ -2754,13 +2788,31 @@
         return response.json();
       })
       .then(data => {
+        if (archivedSeason && Number(data.season) !== archivedSeason) {
+          throw new Error("Archive season does not match requested season.");
+        }
         standingsData = data;
+        const isArchived = Number(data.season) === 2026;
+        const notice = document.getElementById("archive-notice");
+        if (isArchived) {
+          notice.hidden = false;
+          notice.textContent = "2026 completed regular season · historical rankings; playoff race reflects regular-season qualification, not championship results.";
+          document.getElementById("season-live").removeAttribute("aria-current");
+          document.getElementById("season-2026").setAttribute("aria-current", "page");
+          const archiveLink = document.createElement("a");
+          archiveLink.href = "https://github.com/Broccoliman001/texas-league-power-index/tree/308d4c8e50fdda11a67c045b8a29c42045ce5124/data/history";
+          archiveLink.textContent = " Original daily snapshots";
+          archiveLink.style.marginLeft = "0.5em";
+          notice.appendChild(archiveLink);
+        } else {
+          document.getElementById("season-live").textContent = data.season + " Season";
+        }
 
         const updated = new Date(data.last_updated);
 
         if (!Number.isNaN(updated.getTime())) {
           document.getElementById("last-updated").textContent =
-            `Last updated: ${updated.toLocaleString()}`;
+            `${isArchived ? "Archived snapshot" : "Last updated"}: ${updated.toLocaleString()}`;
         } else {
           document.getElementById("last-updated").textContent =
             "Last updated: unavailable";
