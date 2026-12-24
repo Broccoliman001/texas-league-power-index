@@ -3440,6 +3440,18 @@ previous_snapshot = load_json_file(OUTPUT_PATH)
 
 # Never carry a prior year's rating/smoothing state into a new season.
 if previous_snapshot and previous_snapshot.get("season") != season:
+    prior_season = previous_snapshot.get("season")
+    if type(prior_season) is not int or prior_season >= season:
+        raise RuntimeError("Refusing an invalid or backwards season rollover")
+    prior_archive = Path("data/archive") / str(prior_season)
+    prior_manifest = load_json_file(prior_archive / "manifest.json")
+    prior_standings = load_json_file(prior_archive / "standings.json")
+    if not (
+        prior_manifest and prior_manifest.get("status") == "complete"
+        and prior_manifest.get("season") == prior_season
+        and prior_standings and prior_standings.get("season") == prior_season
+    ):
+        raise RuntimeError(f"Season {prior_season} must be archived before rollover")
     previous_snapshot = None
 if comparison_snapshot and comparison_snapshot.get("season") != season:
     comparison_snapshot = None

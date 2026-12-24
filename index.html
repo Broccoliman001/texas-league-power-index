@@ -1128,8 +1128,9 @@
 
       <nav class="season-navigation" aria-label="Season navigation">
         <a id="season-live" href="./">Current season</a>
-        <span aria-hidden="true">·</span>
-        <a id="season-2026" href="?season=2026">2026 Archive</a>
+        <span id="season-archive-links" class="season-navigation" style="margin-top:0">
+          <a href="?season=2026">2026 Archive</a>
+        </span>
       </nav>
       <p id="archive-notice" class="updated-time" hidden></p>
 
@@ -2770,12 +2771,18 @@
     configureViewTabs();
 
     const requestedSeason = new URLSearchParams(window.location.search).get("season");
-    const archivedSeason = requestedSeason === "2026" ? 2026 : null;
+    const archivedSeason = /^20\d{2}$/.test(requestedSeason || "") ? Number(requestedSeason) : null;
     const standingsPath = archivedSeason
-      ? "data/archive/2026/standings.json"
+      ? "data/archive/" + archivedSeason + "/standings.json"
       : "data/standings.json";
-    document.getElementById(archivedSeason ? "season-2026" : "season-live")
-      .setAttribute("aria-current", "page");
+    const fallbackCatalog = {"schema_version":1,"seasons":[{"season":2026,"source_commit":"308d4c8e50fdda11a67c045b8a29c42045ce5124"}]};
+    const catalogPromise = fetch("data/archive/index.json")
+      .then(response => {
+        if (!response.ok) throw new Error("Archive index unavailable");
+        return response.json();
+      })
+      .then(catalog => Array.isArray(catalog.seasons) ? catalog : fallbackCatalog)
+      .catch(() => fallbackCatalog);
 
     fetch(standingsPath)
       .then(response => {
@@ -2787,25 +2794,42 @@
 
         return response.json();
       })
-      .then(data => {
+      .then(data => catalogPromise.then(catalog => ({data, catalog})))
+      .then(({data, catalog}) => {
         if (archivedSeason && Number(data.season) !== archivedSeason) {
           throw new Error("Archive season does not match requested season.");
         }
         standingsData = data;
-        const isArchived = Number(data.season) === 2026;
+        const archiveEntries = catalog.seasons.filter(entry =>
+          Number.isInteger(entry.season) && entry.season >= 2000 && entry.season <= 2099
+        );
+        const entry = archiveEntries.find(item => item.season === Number(data.season));
+        const isArchived = Boolean(archivedSeason || entry);
+        const liveLink = document.getElementById("season-live");
+        const linkList = document.getElementById("season-archive-links");
+        linkList.replaceChildren();
+        if (!archivedSeason) {
+          liveLink.textContent = isArchived ? "Current dashboard" : data.season + " Season";
+          liveLink.setAttribute("aria-current", "page");
+        }
+        for (const item of archiveEntries) {
+          const link = document.createElement("a");
+          link.href = "?season=" + item.season;
+          link.textContent = item.season + " Archive";
+          if (archivedSeason === item.season) link.setAttribute("aria-current", "page");
+          linkList.appendChild(link);
+        }
         const notice = document.getElementById("archive-notice");
         if (isArchived) {
           notice.hidden = false;
-          notice.textContent = "2026 completed regular season · historical rankings; playoff race reflects regular-season qualification, not championship results.";
-          document.getElementById("season-live").removeAttribute("aria-current");
-          document.getElementById("season-2026").setAttribute("aria-current", "page");
-          const archiveLink = document.createElement("a");
-          archiveLink.href = "https://github.com/Broccoliman001/texas-league-power-index/tree/308d4c8e50fdda11a67c045b8a29c42045ce5124/data/history";
-          archiveLink.textContent = " Original daily snapshots";
-          archiveLink.style.marginLeft = "0.5em";
-          notice.appendChild(archiveLink);
-        } else {
-          document.getElementById("season-live").textContent = data.season + " Season";
+          notice.textContent = data.season + " completed regular season · historical rankings; playoff race reflects regular-season qualification, not championship results.";
+          if (entry && /^[0-9a-f]{40}$/.test(entry.source_commit || "")) {
+            const archiveLink = document.createElement("a");
+            archiveLink.href = "https://github.com/Broccoliman001/texas-league-power-index/tree/" + entry.source_commit + "/data/history";
+            archiveLink.textContent = "Original daily snapshots";
+            archiveLink.style.marginLeft = "0.5em";
+            notice.appendChild(archiveLink);
+          }
         }
 
         const updated = new Date(data.last_updated);
