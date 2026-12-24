@@ -50,6 +50,14 @@ for half in (0.0, 0.35, 0.70):
     CANDIDATES[f"blend_half_{int(100*half)}"] = {"view": "blend", "weights": CURRENT, "half_weight": half}
 CANDIDATES["active_half_current"] = {"view": "active", "weights": CURRENT}
 CANDIDATES["live_matchup_extended"] = {"view": "blend", "weights": CURRENT, "half_weight": .70, "prior": 0, "fixed": True}
+# Follow-up ablations motivated by the initial results. Hold the 2:1 run
+# differential to winning percentage ratio constant, varying only OWP's share.
+# These are exploratory and excluded from the original 2025 model selection.
+for view in ("overall", "recent"):
+    for weight in (0.0, .10, .15):
+        CANDIDATES[f"{view}_owp_ablation_{int(100*weight)}"] = {
+            "view": view, "weights": ((1-weight)*2/3, (1-weight)/3, weight), "followup": True
+        }
 
 
 def check(condition, message):
@@ -405,7 +413,7 @@ def main():
     # 2027 validation is still necessary.
     if "2024_to_2025" in outcomes:
         select=outcomes["2024_to_2025"]["models"]
-        selected=min(select,key=lambda k:select[k]["test"]["log_loss"])
+        selected=min((k for k in select if not CANDIDATES[k].get("followup")),key=lambda k:select[k]["test"]["log_loss"])
         target="prior_seasons_to_2026"
         test=splits[target][1]
         result=outcomes[target]["models"]
@@ -416,9 +424,53 @@ def main():
         result=outcomes[target]["models"]
         test=splits[target][1]
         paired=[bootstrap(test,result,"overall_win_pct","overall_current"),bootstrap(test,result,"recent_current","overall_current")]
+    contrasts = [
+        ("overall_current", "home_only"),
+        ("overall_no_owp", "overall_current"),
+        ("recent_no_owp", "recent_current"),
+        ("recent_reduced_owp", "recent_current"),
+        ("recent_win_pct", "recent_current"),
+        ("blend_half_70", "live_matchup_extended"),
+        ("blend_half_0", "blend_half_70"),
+        ("overall_win_pct", "overall_current"),
+    ] + [(f"{view}_owp_ablation_{w}", f"{view}_current") for view in ("overall","recent") for w in (0,10,15)]
+    exploratory = {}
+    for key, outcome in outcomes.items():
+        test = splits[key][1]
+        result = outcome["models"]
+        exploratory[key] = [bootstrap(test,result,a,b) for a,b in contrasts]
+    pooled = {}
+    annual = [k for k in ("2024_to_2025","prior_seasons_to_2026") if k in outcomes]
+    if len(annual) == 2:
+        total = sum(outcomes[k]["test_games"] for k in annual)
+        for name in CANDIDATES:
+            pooled[name] = {metric: sum(outcomes[k]["test_games"]*outcomes[k]["models"][name]["test"][metric]
+                                        for k in annual)/total for metric in ("log_loss","brier","accuracy")}
+        # Combine predictions using their own earlier-season calibration;
+        # bootstrap by distinct season/ISO-week blocks across both test years.
+        groups_by_contrast = {}
+        for a,b in contrasts:
+            weeks = defaultdict(list)
+            for key in annual:
+                result = outcomes[key]["models"]
+                for row in splits[key][1]:
+                    d = date.fromisoformat(row["game"]["game_date"]).isocalendar()
+                    weeks[(d.year,d.week)].append(loss(predict(row,a,result[a]["coefficients"]),row["y"]) -
+                                                  loss(predict(row,b,result[b]["coefficients"]),row["y"]))
+            groups=list(weeks.values())
+            rng=random.Random(202603)
+            samples=[]
+            for _ in range(1500):
+                sample=[rng.choice(groups) for _ in groups]
+                samples.append(sum(map(sum,sample))/sum(map(len,sample)))
+            samples.sort()
+            groups_by_contrast[f"{a} vs {b}"]={"difference":mean(v for g in groups for v in g),
+                "ci95":[samples[37],samples[1462]],"weeks":len(groups)}
+        exploratory["pooled_2025_2026"] = groups_by_contrast
     report={"schema_version":1,"status":"multi_season" if len(seasons)==3 else "limited_seasons",
             "candidate_definitions":CANDIDATES,"validation":validation,"unavailable_seasons":failures,
             "splits":outcomes,"selection":{"selected_on_2025":selected,"confirmation_split":target,"paired_week_bootstrap":paired},
+            "pooled_2025_2026":pooled,"exploratory_paired_contrasts":exploratory,
             "method":{"primary":"lower test log loss; Brier, accuracy and calibration secondary",
                       "model":"per-day league z-standardized signals; default 15-game neutral shrinkage by overall games; ridge logistic slope/intercept fit on earlier games; fixed live matchup uses dynamic home logit, .25 slope and .20-.80 bounds",
                       "timing":"strictly earlier availability dates; same-day results withheld; postponed and duplicate games normalized by replay code; season state resets",
@@ -438,6 +490,7 @@ def main():
         lines.append("")
     lines += [f"Selected using 2025 test only: **{selected or 'not available'}**.",
               "See results.json for paired week-bootstrap intervals, candidate definitions, calibration bins, provenance and missing seasons.",
+              "Follow-up OWP ablations hold the 2:1 run differential-to-win% ratio fixed. They and paired contrasts are exploratory and not multiplicity-adjusted.",
               "These historical tests do not establish that a formula change will improve future seasons; validate prospectively in 2027.",
               "Weekly matchup blocks approximate series, not official series records. The live matchup extension is evaluated in the first half for research only."]
     (OUT/"README.md").write_text("\n".join(lines)+"\n",encoding="utf-8")
