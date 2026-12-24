@@ -13,7 +13,7 @@ from pathlib import Path
 from statistics import mean
 
 import replay_season as replay
-import update_standings as model
+import model_2026 as model
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "research" / "phase3"
@@ -173,7 +173,7 @@ def day_signals(prefix, teams, states):
             strengths[name] = {tid: 0.0 for tid in teams}
             continue
         if view in ("blend", "active"):
-            raw = {v: z(normalized_scores(base[v], cfg)) for v in replay.VIEWS}
+            raw = {v: z(normalized_scores(base[v], {**cfg, 'weights': cfg.get('recent_weights', cfg.get('weights', CURRENT))} if v == 'recent' else cfg)) for v in replay.VIEWS}
             for half in (1, 2):
                 active = "first_half" if half == 1 else "second_half"
                 if view == "active":

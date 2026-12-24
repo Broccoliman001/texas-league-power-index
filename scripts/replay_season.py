@@ -11,7 +11,7 @@ from pathlib import Path
 import tempfile
 
 import requests
-import update_standings as model
+import model_2026 as model
 
 VIEWS = tuple(model.VIEW_CONFIG)
 STATS = ("wins", "losses", "rs", "ra")

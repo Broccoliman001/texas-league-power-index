@@ -1,0 +1,26 @@
+name: Calibrate 2027 forecast
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/calibrate_2027.py
+permissions:
+  contents: write
+concurrency:
+  group: texas-league-standings
+  cancel-in-progress: false
+jobs:
+  calibrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python scripts/calibrate_2027.py
+      - uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "Publish revised Recent forecast calibration"
+          file_pattern: research/phase3/calibration-2027.json

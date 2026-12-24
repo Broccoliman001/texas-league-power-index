@@ -2,7 +2,7 @@ import copy
 import unittest
 
 import replay_season as replay
-import update_standings as model
+import model_2026 as model
 
 
 def game(pk, day, away, home, a, h, half=1, available=None):
