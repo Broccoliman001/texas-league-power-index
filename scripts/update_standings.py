@@ -846,6 +846,16 @@ def build_team_playoff_state(playoff_races):
 # ---------------------------------------------------------------------------
 
 
+def preserve_rating_model_source(output_path, source_path=None):
+    """Keep the exact updater code responsible for the current snapshot."""
+    source = Path(source_path or __file__).read_bytes()
+    target = Path(output_path).with_name("model_source.py")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.is_file() or target.read_bytes() != source:
+        target.write_bytes(source)
+    return hashlib.sha256(source).hexdigest()
+
+
 def load_json_file(path):
     if not path or not path.exists():
         return {}
@@ -4236,6 +4246,8 @@ if __name__ == "__main__":
 
     OUTPUT_PATH.parent.mkdir(exist_ok=True)
     HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+
+    output["rating_model_source_sha256"] = preserve_rating_model_source(OUTPUT_PATH)
 
     with OUTPUT_PATH.open("w", encoding="utf-8") as f:
         json.dump(output, f, indent=2)

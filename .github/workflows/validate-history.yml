@@ -2,7 +2,7 @@ name: Validate historical season review
 on:
   workflow_dispatch:
   push:
-    branches: [main, phase-5-season-review]
+    branches: [main, phase-5-season-review, phase-7-annual-reviews]
     paths:
       - index.html
       - history.html
