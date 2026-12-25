@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore the season-long reconstructed Power ratings and peak form of every Texas League club.">
+  <title>Season Review | Texas League Power Index</title>
+  <link rel="stylesheet" href="history.css">
+  <script src="history.js" defer></script>
+</head>
+<body>
+<div class="page-shell">
+  <header class="site-header">
+    <a class="eyebrow" href="./">Texas League Power Index</a>
+    <h1 id="review-title">Season Review</h1>
+    <p class="site-subtitle">Follow the rise and fall of every club through the regular season, explore each division, and look at the results behind a team's strongest stretch.</p>
+    <nav aria-label="Season navigation" class="season-navigation">
+      <a href="./">Current dashboard</a>
+      <a id="archive-link" href="./?season=2026">Final archived rankings</a>
+      <span aria-current="page" id="review-nav">Season Review</span>
+    </nav>
+  </header>
+  <p id="history-status" role="status">Loading verified historical replay…</p>
+  <main id="history-content" hidden>
+    <section class="context-card" aria-label="Replay coverage">
+      <div><strong id="coverage-games"></strong><span>completed games</span></div>
+      <div><strong id="coverage-days"></strong><span>game days</span></div>
+      <div><strong id="coverage-range"></strong><span>regular-season coverage</span></div>
+      <p id="model-context"></p>
+    </section>
+
+    <section class="card" aria-labelledby="league-heading">
+      <div class="section-heading">
+        <div><h2 id="league-heading">Recent Power through the season</h2>
+          <p>Compare league-wide form or focus on a division. All ratings retain their league-wide scale.</p></div>
+        <div class="segmented" role="group" aria-label="Chart scope" id="scope-controls">
+          <button type="button" data-scope="all" aria-pressed="true">All teams</button>
+          <button type="button" data-scope="North" aria-pressed="false">North</button>
+          <button type="button" data-scope="South" aria-pressed="false">South</button>
+        </div>
+      </div>
+      <div class="legend" id="league-legend" aria-label="Visible teams"></div>
+      <div class="chart-frame"><canvas id="league-chart" role="img" aria-label="Season-long league Recent Power line chart. The selected date and team ratings are listed below."></canvas></div>
+      <div class="date-control">
+        <label for="league-date"><span>Explore game day</span><strong id="league-date-label"></strong></label>
+        <input id="league-date" type="range" min="0" value="0" step="1">
+        <p class="chart-hint">Select a date with the slider or tap the chart. Dashed early segments have fewer than 18 games; the vertical divider marks the start of the second half.</p>
+      </div>
+      <div class="table-wrap" role="region" aria-label="Selected day and season peak rankings" tabindex="0">
+        <table role="table">
+          <caption id="league-table-caption">Selected day and season peak</caption>
+          <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Team</th><th role="columnheader" scope="col">Rank on day</th><th role="columnheader" scope="col">Recent</th><th role="columnheader" scope="col">Peak Recent</th><th role="columnheader" scope="col">Peak date</th><th role="columnheader" scope="col">Final Recent</th></tr></thead>
+          <tbody id="league-rows" role="rowgroup"></tbody>
+        </table>
+      </div>
+      <p class="table-note">Peak = highest displayed Recent Power after the team has played at least 18 games (earliest occurrence if tied). Click a team to explore its peak. Ranks always refer to all 10 clubs, not a filtered division.</p>
+    </section>
+
+    <section class="card" id="team-analysis" aria-labelledby="team-heading">
+      <div class="section-heading">
+        <div><h2 id="team-heading">Team analysis</h2><p>Compare within-season trajectories and inspect the inputs at any game day.</p></div>
+        <div class="team-picker"><label for="team-select">Team</label><select id="team-select"></select></div>
+      </div>
+      <div class="team-summary">
+        <div><span>Peak Recent Power</span><strong id="team-peak"></strong><small id="team-peak-date"></small></div>
+        <div><span>Final Recent Power</span><strong id="team-final-recent"></strong><small id="team-final-recent-rank"></small></div>
+        <div><span>Final Overall Power</span><strong id="team-final-overall"></strong><small id="team-final-overall-rank"></small></div>
+      </div>
+      <div class="legend static-legend" aria-label="Team chart series">
+        <span><i class="swatch recent-swatch"></i>Recent Power</span>
+        <span><i class="swatch overall-swatch"></i>Overall Power</span>
+      </div>
+      <div class="chart-frame team-chart-frame"><canvas id="team-chart" role="img" aria-label="Selected team's Recent and Overall Power trajectories. The selected day's values are provided below."></canvas></div>
+      <div class="date-control">
+        <div class="date-label-row"><label for="team-date"><span>Explore game day</span><strong id="team-date-label"></strong></label>
+          <div class="date-shortcuts"><button type="button" id="jump-peak">Go to peak</button><button type="button" id="jump-final">Season end</button></div></div>
+        <input id="team-date" type="range" min="0" value="0" step="1">
+        <p class="chart-hint">Overall and Recent are independently normalized relative to the league. Compare their trajectories, not a numerical difference between views.</p>
+      </div>
+      <div class="detail-heading"><h3 id="team-detail-heading">Recent-form snapshot</h3><span id="selected-overall"></span></div>
+      <div id="team-sample-note" class="sample-note" hidden></div>
+      <div id="team-snapshot"></div>
+      <h3>What contributed to this rating?</h3>
+      <p class="section-note">These are the normalized inputs (0–100) for the archived model, not independent causal effects. A stronger bar means a stronger relative component; opponent strength is bounded by the archived model.</p>
+      <div class="components" id="team-components"></div>
+    </section>
+
+    <section class="card methodology" aria-labelledby="replay-heading">
+      <h2 id="replay-heading">About this historical reconstruction</h2>
+      <p id="replay-method"></p>
+      <p id="replay-limitations"></p>
+      <p>Original published daily snapshots and final archived standings remain unchanged. This review does not reconstruct past playoff odds or postseason game results.</p>
+      <div class="source-links"><a id="replay-manifest" href="#">Replay manifest and validation</a><a id="replay-games" href="#">Completed game ledger</a><a id="source-link" href="#">Official schedule source</a></div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

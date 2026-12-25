@@ -166,6 +166,7 @@
       text-decoration: none;
     }
     #archive-notice { margin-top: 8px; }
+    #season-review-links a { color: var(--accent); font-weight: bold; }
 
     .updated-time {
       color: var(--text-muted);
@@ -1131,6 +1132,9 @@
         <span id="season-archive-links" class="season-navigation" style="margin-top:0">
           <a href="?season=2026">2026 Archive</a>
         </span>
+        <span id="season-review-links" class="season-navigation" style="margin-top:0">
+          <a href="history.html?season=2026">2026 Season Review</a>
+        </span>
       </nav>
       <p id="archive-notice" class="updated-time" hidden></p>
 
@@ -1785,7 +1789,8 @@
 
     const getRaceTitle = race => {
       if (race?.race_type === "SECOND_HALF_BERTH") {
-        return "Open Second-Half Berth";
+        return race.race_status === "SECOND_HALF_CLINCHED"
+          ? "Second-Half Berth Clinched" : "Open Second-Half Berth";
       }
 
       if (race?.race_type === "FIRST_HALF_BERTH") {
@@ -2489,7 +2494,10 @@
               ? "trend-down"
               : "trend-flat";
 
-        const isRecent = activeViewKey === "recent";
+        const delta = /^[+-]?0(?:\.0+)?$/.test(String(team.power_delta_display || "0.0"))
+        ? "0.0" : team.power_delta_display;
+      const deltaClass = delta === "0.0" ? "delta-neutral" : team.power_delta_class || "delta-neutral";
+      const isRecent = activeViewKey === "recent";
 
         const displayPct =
           isRecent
@@ -2565,14 +2573,14 @@
 
             <span
               class="${escapeHtml(
-                team.power_delta_class || "delta-neutral"
+                deltaClass
               )}"
               aria-label="Power score change ${escapeHtml(
-                team.power_delta_display || "0.0"
+                delta || "0.0"
               )}"
             >
               ${escapeHtml(
-                team.power_delta_display || "0.0"
+                delta || "0.0"
               )}
             </span>
 
@@ -2783,6 +2791,26 @@
       })
       .then(catalog => Array.isArray(catalog.seasons) ? catalog : fallbackCatalog)
       .catch(() => fallbackCatalog);
+
+    fetch("data/replay/index.json")
+      .then(response => {
+        if (!response.ok) throw new Error("Replay catalog unavailable");
+        return response.json();
+      })
+      .then(catalog => {
+        if (catalog.schema_version !== 1 || !Array.isArray(catalog.seasons)) return;
+        const target = document.getElementById("season-review-links");
+        const years = [...new Set(catalog.seasons)].filter(year =>
+          Number.isInteger(year) && year >= 2000 && year <= 2099).sort((a,b) => b-a);
+        target.replaceChildren();
+        for (const year of years) {
+          const link = document.createElement("a");
+          link.href = "history.html?season=" + year;
+          link.textContent = year + " Season Review";
+          target.append(link);
+        }
+      })
+      .catch(() => { /* Keep the known 2026 review link. */ });
 
     fetch(standingsPath)
       .then(response => {

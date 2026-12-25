@@ -1,0 +1,46 @@
+name: Validate historical season review
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, phase-5-season-review]
+    paths:
+      - index.html
+      - history.html
+      - history.css
+      - history.js
+      - data/replay/**
+      - scripts/test_history*
+      - .github/workflows/validate-history.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - index.html
+      - history.html
+      - history.css
+      - history.js
+      - data/replay/**
+      - scripts/test_history*
+      - .github/workflows/validate-history.yml
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test scripts/test_history_review.js
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: python scripts/test_history_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: historical-review-screenshots
+          path: review-screenshots/
+          if-no-files-found: ignore
