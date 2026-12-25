@@ -1630,8 +1630,8 @@
           at full weight, while games 19–30 fade linearly until the oldest
           included game carries only 1/13 weight. The weighting is applied
           consistently to winning percentage, runs scored, runs allowed, run
-          differential, and opponent winning percentage. The same Power formula
-          is then applied separately inside each view.
+          differential, and opponent winning percentage. Each view then applies
+          the component weights for that season and view.
         </p>
 
       </article>
@@ -1660,9 +1660,9 @@
           </li>
 
           <li>
-            Overall, First Half, and Second Half are smoothed using previously
-            published ratings to reduce excessive movement from a single new
-            result. Recent is not additionally smoothed because its 18-game
+            Overall, First Half, and Second Half are smoothed using prior
+            uncompressed rating state to reduce excessive movement from a
+            single new result. Recent is not additionally smoothed because its 18-game
             full-weight core plus 12-game linear fade already provides temporal
             smoothing.
           </li>
@@ -1718,8 +1718,14 @@
           <li>CSS</li>
           <li>JavaScript</li>
           <li>JSON</li>
+          <li>Python</li>
+          <li>GitHub Actions</li>
           <li>GitHub Pages</li>
         </ul>
+
+        <p>
+          <a href="https://github.com/Broccoliman001/texas-league-power-index">Source code, model validation and project documentation</a>
+        </p>
 
       </article>
 
