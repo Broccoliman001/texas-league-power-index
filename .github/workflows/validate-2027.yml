@@ -2,7 +2,7 @@ name: Validate 2027 season update
 on:
   workflow_dispatch:
   push:
-    branches: [main, phase-4-2027-update]
+    branches: [main, phase-4-2027-update, phase-6-team-identities]
     paths:
       - scripts/update_standings.py
       - scripts/model_2026.py
@@ -41,6 +41,10 @@ jobs:
               print(f"2027 half {half}: {len(selected)} games; club counts: {dict(counts)}")
               if len(counts)!=10 or any(v!=69 for v in counts.values()):
                   print("::warning::Published schedule incomplete or changed; live forecasts will be withheld until coverage checks pass.")
+          for tid, expected_name in m.TEAM_NAMES_BY_SEASON[2027].items():
+              names={g[side+"_team"] for g in games for side in ("away","home") if g[side+"_team_id"]==tid}
+              print("Verified 2027 schedule team identity:", tid, names)
+              assert names == {expected_name}, f"Unexpected schedule identity for team {tid}: {names}"
           standings=m.fetch_standings(2027,"regularSeason",required=False)
           print("2027 current official standings team count:",m.count_standings_teams(standings))
           PY
