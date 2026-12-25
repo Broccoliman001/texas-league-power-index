@@ -2,12 +2,6 @@ name: Reconstruct 2026 regular season
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - scripts/replay_season.py
-      - scripts/test_replay_season.py
-      - .github/workflows/replay-2026.yml
 
 permissions:
   contents: write

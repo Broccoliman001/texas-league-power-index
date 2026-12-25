@@ -4,7 +4,16 @@
   "use strict";
   const COLORS = ["#fbbf24", "#38bdf8", "#f87171", "#22c55e", "#c084fc",
     "#e2e8f0", "#f472b6", "#a3e635", "#2dd4bf", "#f97316"];
-  const SHORT_LABELS = {237:"RockHounds",260:"Drillers",440:"Cardinals",482:"Hooks",510:"Missions",540:"RoughRiders",574:"Travelers",1350:"Naturals",3898:"Wind Surge",5368:"Sod Poodles"};
+  // Full historical names, not IDs: a rebrand must not inherit an old mobile label.
+  const SHORT_LABELS = {
+    "Midland RockHounds":"RockHounds", "Tulsa Drillers":"Drillers",
+    "Springfield Cardinals":"Cardinals", "Ozarks Springbirds":"Springbirds",
+    "Corpus Christi Hooks":"Hooks", "San Antonio Missions":"Missions",
+    "Frisco RoughRiders":"RoughRiders", "Arkansas Travelers":"Travelers",
+    "Northwest Arkansas Naturals":"Naturals", "Wichita Wind Surge":"Wind Surge",
+    "Wichita Turbo Tubs":"Turbo Tubs", "Amarillo Sod Poodles":"Sod Poodles"
+  };
+  const shortLabel = team => Object.hasOwn(SHORT_LABELS, team.team) ? SHORT_LABELS[team.team] : team.team;
   const number = (v, digits = 1) => Number.isFinite(v) ? v.toFixed(digits) : "—";
   const pct = v => Number.isFinite(v) ? (v * 100).toFixed(1) + "%" : "—";
   const signed = v => Number.isFinite(v) ? (v > 0 ? "+" : "") + number(v, 2) : "—";
@@ -107,7 +116,7 @@
 
   // Expose only pure helpers in Node for tests; browser logic below uses DOM.
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = {prepare, peakOf, nearestIndex, scopeTeams, dateText};
+    module.exports = {prepare, peakOf, nearestIndex, scopeTeams, dateText, shortLabel};
     return;
   }
   const $ = id => document.getElementById(id);
@@ -222,7 +231,7 @@
       const button = el("button");
       button.type = "button";
       button.append(swatch(team.color), el("span", team.team, "legend-full"),
-        el("span", SHORT_LABELS[team.team_id] || team.team, "legend-short"));
+        el("span", shortLabel(team), "legend-short"));
       button.setAttribute("aria-label", team.team);
       button.setAttribute("aria-pressed", String(state.visible.has(team.team_id)));
       button.addEventListener("click", () => {

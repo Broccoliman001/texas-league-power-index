@@ -1,14 +1,16 @@
-"""Reconstruct 2026 end-of-game-day ratings with the archived season's model.
+"""Reconstruct end-of-game-day ratings with each archived season's model.
 
 Original published snapshots are never overwritten. Only write verified replay
-files. Run from the repository root: python scripts/replay_season.py 2026
+files. Run from the repository root: python scripts/replay_season.py --pending
 """
 import argparse
 from datetime import date, datetime
 import hashlib
 import json
+import math
 from pathlib import Path
 import tempfile
+import types
 
 import requests
 import model_2026 as model
@@ -28,7 +30,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def date_string(value):
+def date_string(value, model=model):
     """Date-only strings are league dates; timestamps convert to Central time."""
     if not isinstance(value, str) or not value:
         raise ValueError(f"Invalid date: {value!r}")
@@ -40,7 +42,7 @@ def date_string(value):
     return dt.astimezone(model.LEAGUE_TIMEZONE).date().isoformat()
 
 
-def normalize_schedule(payload, ids, season):
+def normalize_schedule(payload, ids, season, model=model):
     games = {}
     for block in payload.get("dates", []):
         for raw in block.get("games", []):
@@ -62,16 +64,16 @@ def normalize_schedule(payload, ids, season):
                     f"Invalid score for {pk}: {a_score!r}, {h_score!r}")
             if a_score == h_score:
                 print(f"Retaining scored tie: gamePk={pk}; score={a_score}-{h_score}")
-            game_date = date_string(block["date"])
+            game_date = date_string(block["date"], model)
             available = [game_date]
             for key in ("officialDate", "gameDate", "resumeDate", "resumeGameDate", "resumptionDate", "rescheduleDate"):
                 if raw.get(key):
-                    available.append(date_string(raw[key]))
+                    available.append(date_string(raw[key], model))
             # The final schedule is retrospective. Honor any explicit resume
             # dates; never treat resumedFromDate/rescheduledFromDate as a finish.
             for key in ("resumedFromDate", "rescheduledFromDate"):
                 if raw.get(key):
-                    require(date_string(raw[key]) <= max(available), f"Unresolved date for {pk}")
+                    require(date_string(raw[key], model) <= max(available), f"Unresolved date for {pk}")
             require(game_date.startswith(str(season) + "-") and max(available).startswith(str(season) + "-"),
                     f"Out-of-season date for {pk}")
             game = {"game_pk": pk, "game_date": game_date, "available_date": max(available),
@@ -94,19 +96,35 @@ def normalize_schedule(payload, ids, season):
     return sorted(games.values(), key=model.game_sort_key)
 
 
-def fetch_schedule(season, ids):
+def fetch_schedule(season, ids, model=model):
     url = model.SCHEDULE_RANGE_URL.format(sport_id=model.SPORT_ID, league_id=model.LEAGUE_ID,
                                          start_date=f"{season}-01-01", end_date=f"{season}-12-31")
     response = requests.get(url, timeout=90)
     response.raise_for_status()
-    return normalize_schedule(response.json(), ids, season), url
+    return normalize_schedule(response.json(), ids, season, model), url
 
 
-def archived_teams(archive):
+def archived_teams(archive, model=model):
+    require(tuple(model.VIEW_CONFIG) == VIEWS, "Unsupported model views; replay schema requires review")
     require(set(archive.get("views", {})) == set(VIEWS), "Archive views do not match model")
+    require(not model.power_model_signature("recent")["smoothing"]["enabled"],
+            "Smoothed Recent requires a new review validation contract")
     teams = {t["team_id"]: {k: t[k] for k in ("team_id", "team", "division", "division_name")}
              for t in archive["views"]["overall"]["teams"]}
-    require(len(teams) == 10, "Expected ten archived teams")
+    require(len(teams) == 10 and all(type(tid) is int for tid in teams)
+            and sum(t["division"] == "North" for t in teams.values()) == 5
+            and sum(t["division"] == "South" for t in teams.values()) == 5,
+            "Expected ten archived teams in two five-team divisions")
+    signature = model.power_model_signature("recent")
+    weighting = signature.get("recent_weighting", {})
+    full, maximum = weighting.get("full_weight_games"), weighting.get("max_games")
+    weights = signature.get("weights", {})
+    require(type(full) is int and type(maximum) is int and 0 < full <= maximum
+            and set(weights) == {"diff", "win_pct", "owp"}
+            and all(isinstance(w, (int, float)) and math.isfinite(w) and w >= 0 for w in weights.values())
+            and abs(sum(weights.values()) - 1) < 1e-6
+            and signature.get("model_version") == model.POWER_MODEL_VERSION,
+            "Recent model is incompatible with the review schema")
     for key in VIEWS:
         view = archive["views"][key]
         require({t["team_id"] for t in view["teams"]} == set(teams), f"Missing teams in {key}")
@@ -115,7 +133,7 @@ def archived_teams(archive):
     return teams
 
 
-def assign_halves(games, ids, first_counts):
+def assign_halves(games, ids, first_counts, model=model):
     # Match the live updater's official per-team first-half game counts,
     # without using end-of-season wins/runs or ratings as historical inputs.
     histories = model.build_team_game_history(games, ids)
@@ -127,7 +145,7 @@ def assign_halves(games, ids, first_counts):
         game["half"] = 1 if pk in first[a] else 2
 
 
-def select_views(games, ids):
+def select_views(games, ids, model=model):
     overall = model.build_team_game_history(games, ids)
     return {"overall": overall,
             "first_half": model.build_team_game_history([g for g in games if g["half"] == 1], ids),
@@ -135,8 +153,8 @@ def select_views(games, ids):
             "recent": model.select_recent_games(overall)}
 
 
-def rate_views(games, teams, previous):
-    selected = select_views(games, set(teams))
+def rate_views(games, teams, previous, model=model):
+    selected = select_views(games, set(teams), model)
     views = {}
     for key, history in selected.items():
         # A view which has not started is absent rather than fictitious 50s.
@@ -151,7 +169,7 @@ def rate_views(games, teams, previous):
     return {"model_version": model.POWER_MODEL_VERSION, "views": views}
 
 
-def verify_endpoint(final, archive, games):
+def verify_endpoint(final, archive, games, model=model):
     require(len(games) == archive["views"]["overall"]["unique_games_selected"], "Game count differs from archive")
     checks = {}
     for key in VIEWS:
@@ -166,7 +184,8 @@ def verify_endpoint(final, archive, games):
             require(abs(row["raw_power_state"] - old["raw_power_state"]) < 1e-8,
                     f"Final raw Power differs: {key}/{row['team_id']}")
             if key == "recent":
-                require(row["power_score"] == old["power_score"], "Final Recent Power mismatch")
+                fields = ("power_score", "games", "rank", "owp_num", "power_diff_per_game", "power_win_pct_num")
+                require(all(row[k] == old[k] for k in fields), "Final Recent rating/input mismatch")
             deltas.append(abs(row["power_score"] - old["power_score"]))
         checks[key] = {"game_fingerprint": actual["game_fingerprint"],
                        "input_fingerprint": actual["input_fingerprint"], "team_totals_match": True,
@@ -174,7 +193,7 @@ def verify_endpoint(final, archive, games):
     return checks
 
 
-def reconstruct(games, teams):
+def reconstruct(games, teams, model=model):
     """Recalculate once per available game day. Never consume future scores."""
     ordered = sorted(games, key=lambda g: (g["available_date"], model.game_sort_key(g)))
     dates = sorted({g["available_date"] for g in ordered})
@@ -183,7 +202,7 @@ def reconstruct(games, teams):
         while cursor < len(ordered) and ordered[cursor]["available_date"] <= day:
             prefix.append(ordered[cursor])
             cursor += 1
-        current = rate_views(prefix, teams, previous)
+        current = rate_views(prefix, teams, previous, model)
         timeline.append([day, len(prefix), *[
             [ [row.get(f) for f in FIELDS] for row in sorted(current["views"][key]["teams"], key=lambda r: r["team_id"])]
             if key in current["views"] else None for key in VIEWS
@@ -217,31 +236,72 @@ def write_verified(dest, history, ledger, manifest):
         stage.rename(dest)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("season", type=int, choices=[2026])
-    args = parser.parse_args()
-    root = Path(__file__).resolve().parents[1]
-    archive_path = root / "data/archive" / str(args.season) / "standings.json"
+def frozen_model(root, season, archive, archive_manifest):
+    """Load only the model bytes bound to the archived final standings."""
+    if season == 2026:
+        return model, None
+    metadata = archive_manifest.get("rating_model_source", {})
+    digest = archive.get("rating_model_source_sha256")
+    require(metadata.get("path") == "model.py" and isinstance(digest, str)
+            and metadata.get("sha256") == digest, "Archived model provenance is missing")
+    source = root / "data/archive" / str(season) / "model.py"
+    raw = source.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == digest, "Archived rating model checksum mismatch")
+    blob = hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
+    require(metadata.get("git_blob_sha") == blob, "Archived rating model Git blob mismatch")
+    frozen = types.ModuleType(f"archived_rating_model_{season}")
+    frozen.__file__ = str(source)
+    # The code is a first-party, committed updater with a guarded main program.
+    # Executing in a separate namespace cannot reuse the current model's globals.
+    exec(compile(raw, str(source), "exec"), frozen.__dict__)
+    return frozen, {"path": f"data/archive/{season}/model.py", "sha256": digest,
+                    "source_commit": archive_manifest["source_commit"]}
+
+
+def read_json(path):
+    return json.loads(path.read_bytes())
+
+
+def generate(root, season):
+    archive_path = root / "data/archive" / str(season) / "standings.json"
     archive_bytes = archive_path.read_bytes()
     archive = json.loads(archive_bytes)
-    require(archive["season"] == args.season, "Archive year mismatch")
+    archive_manifest = read_json(archive_path.with_name("manifest.json"))
+    require(archive["season"] == season and archive_manifest.get("season") == season
+            and archive_manifest.get("status") == "complete", "Archive year/status mismatch")
     require(archive["playoff_forecast"]["status"] == "season_complete", "Season not complete")
-    teams = archived_teams(archive)
-    games, source = fetch_schedule(args.season, set(teams))
+    rating_model, provenance = frozen_model(root, season, archive, archive_manifest)
+    teams = archived_teams(archive, rating_model)
+    games, source = fetch_schedule(season, set(teams), rating_model)
     require(len(games) == archive["views"]["overall"]["unique_games_selected"], "Incomplete schedule")
     first_counts = {row["team_id"]: row["games"] for row in archive["views"]["first_half"]["teams"]}
-    assign_halves(games, set(teams), first_counts)
-    timeline, final = reconstruct(games, teams)
-    checks = verify_endpoint(final, archive, games)
-    history = {"schema_version": 1, "season": args.season, "model_version": model.POWER_MODEL_VERSION,
+    assign_halves(games, set(teams), first_counts, rating_model)
+    timeline, final = reconstruct(games, teams, rating_model)
+    checks = verify_endpoint(final, archive, games, rating_model)
+    require(len(timeline) > 1, "Review requires multiple completed game days")
+    # The renderer expects these literal and weighted results for all
+    # nonempty Recent rows. Reject incompatible future model schemas before
+    # publishing rather than adding a broken review link.
+    field = {key: i for i, key in enumerate(FIELDS)}
+    for day in timeline:
+        recent = day[2 + VIEWS.index("recent")]
+        require(isinstance(recent, list) and len(recent) == 10, "Incomplete Recent review rows")
+        for row in recent:
+            if row[field["games"]] > 0:
+                numeric = ("power_win_pct_num", "power_diff_per_game", "owp_num",
+                           "diff_score", "actual_win_score", "opponent_strength_score",
+                           "effective_games", "weighted_rs", "weighted_ra")
+                require(all(isinstance(row[field[k]], (float, int)) and math.isfinite(row[field[k]])
+                            for k in numeric) and row[field["effective_games"]] > 0,
+                        "Recent review inputs are missing or invalid")
+    history = {"schema_version": 1, "season": season, "model_version": rating_model.POWER_MODEL_VERSION,
                "teams": [teams[k] for k in sorted(teams)], "view_order": VIEWS, "row_fields": FIELDS,
                "day_fields": ["date", "completed_games", *VIEWS], "days": timeline}
-    ledger = {"schema_version": 1, "season": args.season, "fields": GAME_FIELDS,
+    ledger = {"schema_version": 1, "season": season, "fields": GAME_FIELDS,
               "games": [[game.get(key) for key in GAME_FIELDS] for game in games]}
-    manifest = {"schema_version": 1, "season": args.season, "status": "verified",
+    manifest = {"schema_version": 1, "season": season, "status": "verified",
                 "source_url": source, "archived_standings_sha256": hashlib.sha256(archive_bytes).hexdigest(),
-                "model_signatures": {key: model.power_model_signature(key) for key in VIEWS},
+                "model_signatures": {key: rating_model.power_model_signature(key) for key in VIEWS},
                 "game_count": len(games), "game_days": len(timeline), "first_date": timeline[0][0],
                 "last_date": timeline[-1][0], "endpoint_validation": checks,
                 "method": "Retrospective end-of-day replay; original published snapshots remain separate. "
@@ -252,9 +312,99 @@ def main():
                                "unrecorded suspension completion times, retrospective corrections and intraday results "
                                "cannot be reconstructed exactly. Future-game backtests must use strictly prior dates. "
                                "This dataset does not reconstruct playoff odds."}
-    write_verified(root / "data/replay" / str(args.season), history, ledger, manifest)
-    print(f"Verified {args.season}: {len(games)} games, {len(timeline)} game days")
+    if provenance is not None:
+        manifest["rating_model_source"] = provenance
+        manifest["method"] = ("Retrospective end-of-day replay using the final archived season's exact rating model "
+                              "for all dates; original published snapshots remain separate. "
+                              "No future score enters earlier calculations. Half membership follows archived official game counts. "
+                              "Smoothing updates once per completed game day. Final displayed smoothed values may differ "
+                              "if the live model evolved or results became available at different times.")
+    write_verified(root / "data/replay" / str(season), history, ledger, manifest)
+    print(f"Verified {season}: {len(games)} games, {len(timeline)} game days")
     print(json.dumps(checks, indent=2))
+
+
+def verify_published(root, season):
+    """Before advertising a review, bind every published file to its archive."""
+    dest = root / "data/replay" / str(season)
+    archive_path = root / "data/archive" / str(season) / "standings.json"
+    manifest = read_json(dest / "manifest.json")
+    archive_bytes = archive_path.read_bytes()
+    archive = json.loads(archive_bytes)
+    archive_meta = read_json(archive_path.with_name("manifest.json"))
+    require(manifest.get("schema_version") == 1 and manifest.get("status") == "verified"
+            and manifest.get("season") == archive.get("season") == archive_meta.get("season") == season
+            and archive_meta.get("status") == "complete", f"Invalid replay/archive manifest for {season}")
+    require(manifest["archived_standings_sha256"] == hashlib.sha256(archive_bytes).hexdigest(),
+            f"Replay archive checksum mismatch for {season}")
+    require(set(manifest.get("files", {})) == {"history.json", "games.json"}, "Unexpected replay file manifest")
+    for name, meta in manifest["files"].items():
+        raw = (dest / name).read_bytes()
+        require(len(raw) == meta["bytes"] and hashlib.sha256(raw).hexdigest() == meta["sha256"],
+                f"Replay checksum mismatch: {season}/{name}")
+        item = json.loads(raw)
+        require(item.get("schema_version") == 1 and item.get("season") == season,
+                "Replay file schema/season mismatch")
+    for key in VIEWS:
+        sig = manifest["model_signatures"][key]
+        digest = hashlib.sha256(json.dumps(sig, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        expected = archive["views"][key]
+        endpoint = manifest["endpoint_validation"][key]
+        require(digest == expected["model_signature_hash"]
+                and endpoint["game_fingerprint"] == expected["game_fingerprint"]
+                and endpoint["input_fingerprint"] == expected["input_fingerprint"]
+                and endpoint["team_totals_match"] is True and endpoint["raw_power_matches"] is True,
+                f"Replay endpoint/model binding mismatch: {season}/{key}")
+    if season >= 2027:
+        provenance = manifest.get("rating_model_source", {})
+        expected = archive_meta.get("rating_model_source", {})
+        raw = (archive_path.parent / "model.py").read_bytes()
+        require(provenance.get("path") == f"data/archive/{season}/model.py"
+                and provenance.get("source_commit") == archive_meta["source_commit"]
+                and provenance.get("sha256") == expected.get("sha256") == archive["rating_model_source_sha256"]
+                == hashlib.sha256(raw).hexdigest(), f"Archived model binding mismatch: {season}")
+
+
+def publish_pending(root):
+    """Generate each missing completed review; publish catalog only after verification."""
+    catalog_path = root / "data/replay/index.json"
+    catalog = read_json(catalog_path)
+    archive_catalog = read_json(root / "data/archive/index.json")
+    require(catalog.get("schema_version") == archive_catalog.get("schema_version") == 1,
+            "Unsupported season catalog")
+    years = [item["season"] for item in archive_catalog["seasons"]]
+    existing = catalog["seasons"]
+    require(all(type(y) is int and 2026 <= y <= 2099 for y in years + existing)
+            and len(set(years)) == len(years) and len(set(existing)) == len(existing)
+            and set(existing) <= set(years), "Invalid archived/replay season list")
+    for year in existing:
+        verify_published(root, year)
+    for year in sorted(set(years) - set(existing)):
+        dest = root / "data/replay" / str(year)
+        if not dest.exists():
+            generate(root, year)
+        verify_published(root, year)
+    updated = compact({"schema_version": 1, "seasons": sorted(years, reverse=True)})
+    if catalog_path.read_bytes() != updated:
+        with tempfile.TemporaryDirectory(dir=catalog_path.parent) as tmp:
+            staged = Path(tmp) / "index.json"
+            staged.write_bytes(updated)
+            staged.replace(catalog_path)
+    print(f"Available verified season reviews: {sorted(years, reverse=True)}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("season", type=int, nargs="?")
+    parser.add_argument("--pending", action="store_true", help="Generate all missing reviews of completed archives")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    if args.pending and args.season is None:
+        publish_pending(root)
+    elif not args.pending and args.season is not None and 2026 <= args.season <= 2099:
+        generate(root, args.season)
+    else:
+        parser.error("Provide a completed season (2026–2099) or --pending")
 
 
 if __name__ == "__main__":

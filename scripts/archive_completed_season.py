@@ -2,6 +2,7 @@
 Only committed source files are removed; their exact bytes remain in Git.
 Run from the repository root with a clean checkout.
 """
+import hashlib
 import json
 import re
 import subprocess
@@ -89,7 +90,7 @@ def archive_completed(root, today):
         return False
     commit = git(root, "rev-parse", "HEAD")
     tracked = {}
-    listing = git(root, "ls-tree", "-r", "-l", commit, "--", "data/history", "data/standings.json")
+    listing = git(root, "ls-tree", "-r", "-l", commit, "--", "data/history", "data/standings.json", "data/model_source.py")
     for line in listing.splitlines():
         meta, name = line.split("\t", 1)
         _, kind, sha, size = meta.split()
@@ -112,6 +113,23 @@ def archive_completed(root, today):
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json", path.name) or load(path).get("season") != season:
                 raise ValueError(f"Unrecognized season snapshot: {name}")
             snapshots.append([path.name, sha, size])
+    # Capture the updater that actually wrote the final snapshot, not a
+    # potentially revised updater checked out later in the offseason.
+    source_bytes = None
+    source_meta = None
+    if season >= 2027:
+        model_path = root / "data/model_source.py"
+        digest = final.get("rating_model_source_sha256")
+        source = tracked.get("data/model_source.py")
+        if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or not model_path.is_file() or source is None):
+            raise ValueError("Final snapshot has no committed rating model source")
+        source_bytes = model_path.read_bytes()
+        if (len(source_bytes) != source[1]
+                or git(root, "hash-object", "--", "data/model_source.py") != source[0]
+                or hashlib.sha256(source_bytes).hexdigest() != digest):
+            raise ValueError("Final snapshot rating model source does not match committed bytes")
+        source_meta = {"path": "model.py", "sha256": digest, "git_blob_sha": source[0]}
     manifest = {"schema_version": 1, "season": season, "status": "complete",
                 "scope": "regular-season standings and qualification; championship results not included",
                 "storage": "git-native lossless archive; source commit is retained in main history",
@@ -120,12 +138,18 @@ def archive_completed(root, today):
                 "final_source": "data/standings.json", "final_source_blob": tracked["data/standings.json"][0],
                 "final_last_updated": final.get("last_updated"), "snapshot_fields": ["filename", "git_blob_sha", "bytes"],
                 "snapshots": snapshots, "model_note": "Original published model versions retained; no consistent-model replay."}
+    if source_meta is not None:
+        manifest["rating_model_source"] = source_meta
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
         stage = Path(temp) / str(season)
         stage.mkdir()
         (stage / "standings.json").write_bytes(compact(final))
         (stage / "manifest.json").write_bytes(compact(manifest))
+        if source_bytes is not None:
+            (stage / "model.py").write_bytes(source_bytes)
+            if (stage / "model.py").read_bytes() != source_bytes:
+                raise ValueError("Archived model verification failed")
         if load(stage / "standings.json") != final or load(stage / "manifest.json") != manifest:
             raise ValueError("Archive verification failed")
         stage.rename(dest)

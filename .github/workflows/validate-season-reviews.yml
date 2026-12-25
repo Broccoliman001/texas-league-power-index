@@ -1,0 +1,46 @@
+name: Validate automated season reviews
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, phase-7-annual-reviews]
+    paths:
+      - scripts/update_standings.py
+      - scripts/archive_completed_season.py
+      - scripts/replay_season.py
+      - scripts/test_archive_completed_season.py
+      - scripts/test_replay_season.py
+      - scripts/test_annual_reviews.py
+      - scripts/test_history_review.js
+      - history.js
+      - .github/workflows/update-standings.yml
+      - .github/workflows/validate-season-reviews.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/update_standings.py
+      - scripts/archive_completed_season.py
+      - scripts/replay_season.py
+      - scripts/test_annual_reviews.py
+      - history.js
+      - .github/workflows/validate-season-reviews.yml
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r requirements.txt
+      - run: python scripts/test_archive_completed_season.py
+      - run: python scripts/test_replay_season.py
+      - run: python scripts/test_2027_update.py
+      - run: python scripts/test_annual_reviews.py
+      - run: node --test scripts/test_history_review.js
+      - run: python scripts/replay_season.py --pending
+      - run: git diff --exit-code -- data

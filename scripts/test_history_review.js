@@ -3,8 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {test} = require("node:test");
 const crypto = require("node:crypto");
-const {prepare, peakOf, nearestIndex, scopeTeams} = require("../history.js");
-const root = path.resolve(__dirname, "..");
+const {prepare, peakOf, nearestIndex, scopeTeams, shortLabel} = require("../history.js");
+const root = process.env.SEASON_REVIEW_TEST_ROOT || path.resolve(__dirname, "..");
 const read = file => fs.readFileSync(path.join(root, file));
 const json = file => JSON.parse(read(file));
 const catalog = json("data/replay/index.json");
@@ -91,4 +91,12 @@ test("calendar-date chart selection uses nearest observed game day",()=>{
   assert.equal(nearestIndex(times,3),1);
   assert.equal(nearestIndex(times,100),3);
   assert.equal(nearestIndex(times,-5),0);
+});
+
+test("historical short labels follow the archived name rather than franchise ID",()=>{
+  assert.equal(shortLabel({team_id:440,team:"Springfield Cardinals"}),"Cardinals");
+  assert.equal(shortLabel({team_id:440,team:"Ozarks Springbirds"}),"Springbirds");
+  assert.equal(shortLabel({team_id:3898,team:"Wichita Wind Surge"}),"Wind Surge");
+  assert.equal(shortLabel({team_id:3898,team:"Wichita Turbo Tubs"}),"Turbo Tubs");
+  assert.equal(shortLabel({team_id:440,team:"Future Name"}),"Future Name");
 });

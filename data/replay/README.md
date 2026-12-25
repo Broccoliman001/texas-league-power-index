@@ -13,7 +13,7 @@ It does not change the archive or the live Power formula.
 
 Run `python scripts/test_replay_season.py`, then
 `python scripts/replay_season.py 2026` from the repository root.
-The **Reconstruct 2026 regular season** GitHub Action also runs the tests,
+The manually dispatched **Reconstruct 2026 regular season** GitHub Action also runs the tests,
 retrieves the schedule and commits output only if all endpoint checks pass.
 It can be manually rerun if necessary.
 
@@ -49,6 +49,34 @@ Run `node --test scripts/test_history_review.js` for checksum, archive binding,
 game-day and peak tests. The **Validate historical season review** workflow
 also checks desktop/mobile behavior using Playwright and uploads screenshots.
 
-For future seasons, generate and verify a season-versioned replay with the
-appropriate frozen model, then add its year to `index.json`. The review page
-does not assume that the 2026 formula applies to subsequent seasons.
+## Automated yearly publication (Phase 7)
+
+The daily updater saves the exact Python source responsible for the live
+standings in `data/model_source.py` and binds its SHA-256 to the snapshot.
+At regular-season archival (October 1 or later), the existing archive
+safeguards freeze those committed bytes as `data/archive/<year>/model.py`
+and bind them to the final standings and archive manifest. This is independent
+of the currently checked-out live model.
+
+After committing the daily standings/archive, the Update standings data
+workflow runs `python scripts/replay_season.py --pending`. It verifies all
+existing replay files and their archived standings, then reconstructs any
+missing reviews listed in the archive catalog from the archived model and
+official completed game ledger. No review is generated before the season is
+archived. A year enters the review catalog only after every game/input
+fingerprint, final record/run total, raw rating and unsmoothed Recent display
+rating reconciles. The workflow commits only the verified review files and
+updated catalog. Existing replay directories are never rewritten.
+
+The website automatically lists new verified years, including the team names
+recorded in each season. No HTML edit or manual publication is necessary.
+Temporary API or validation failures leave the published standings and
+existing reviews intact; the next daily run retries pending review generation.
+For errors, inspect the failed workflow log or manually dispatch the daily
+workflow. Incompatible future model schemas or mismatched archive/model
+provenance intentionally fail closed and require review.
+
+The frozen 2026 artifacts retain their original model and bytes. Future replays
+use the final season model consistently across all dates, not an exact
+reproduction of every intraday published rating. The actual snapshot archive
+remains separate. No historical playoff probabilities are reconstructed.

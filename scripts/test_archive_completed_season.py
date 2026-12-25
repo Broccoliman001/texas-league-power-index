@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 import json
 import subprocess
 import tempfile
@@ -11,9 +12,13 @@ archive = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(archive)
 
 
+MODEL_SOURCE = b"# example frozen rating model\n"
+MODEL_HASH = hashlib.sha256(MODEL_SOURCE).hexdigest()
+
+
 def fixture():
     teams = [{"team_id": i, "games": 138} for i in range(10)]
-    return {"season": 2027, "views": {view: {"teams": teams} for view in archive.VIEWS},
+    return {"season": 2027, "rating_model_source_sha256": MODEL_HASH, "views": {view: {"teams": teams} for view in archive.VIEWS},
             "playoff_forecast": {"status": "season_complete", "remaining_regular_season_games": 0},
             "season_state": {"first_half_complete": True, "active_half": 2},
             "validation": {"playoff_state_valid": True, "warnings": []}}
@@ -27,6 +32,7 @@ class ArchiveTest(unittest.TestCase):
         self.live = self.root / "data/standings.json"
         self.history = self.root / "data/history/2027-09-19.json"
         self.history.parent.mkdir(parents=True)
+        (self.live.parent / "model_source.py").write_bytes(MODEL_SOURCE)
         self.live.write_text(json.dumps(fixture(), indent=2))
         self.history.write_bytes(self.live.read_bytes())
         for args in [("init", "-q"), ("add", "."), ("-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-qm", "source")]:
@@ -39,6 +45,8 @@ class ArchiveTest(unittest.TestCase):
         manifest = archive.load(dest / "manifest.json")
         self.assertEqual(archive.load(dest / "standings.json"), fixture())
         self.assertEqual(manifest["snapshot_count"], 1)
+        self.assertEqual((dest / "model.py").read_bytes(), MODEL_SOURCE)
+        self.assertEqual(manifest["rating_model_source"]["sha256"], MODEL_HASH)
         self.assertFalse(self.history.exists())
         self.assertEqual(subprocess.check_output(["git", "show", manifest["source_commit"] + ":data/history/2027-09-19.json"], cwd=self.root), raw)
         self.assertFalse(archive.archive_completed(self.root, date(2027, 10, 2)))
@@ -55,6 +63,13 @@ class ArchiveTest(unittest.TestCase):
 
     def test_uncommitted_source_refused(self):
         self.history.write_text(json.dumps(fixture()))
+        with self.assertRaises(ValueError):
+            archive.archive_completed(self.root, date(2027, 10, 1))
+        self.assertTrue(self.history.exists())
+        self.assertFalse((self.root / "data/archive/2027").exists())
+
+    def test_changed_model_source_refused(self):
+        (self.live.parent / "model_source.py").write_bytes(b"other model")
         with self.assertRaises(ValueError):
             archive.archive_completed(self.root, date(2027, 10, 1))
         self.assertTrue(self.history.exists())
