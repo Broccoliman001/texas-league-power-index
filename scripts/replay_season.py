@@ -384,8 +384,9 @@ def publish_pending(root):
         if not dest.exists():
             generate(root, year)
         verify_published(root, year)
-    updated = compact({"schema_version": 1, "seasons": sorted(years, reverse=True)})
-    if catalog_path.read_bytes() != updated:
+    updated_years = sorted(years, reverse=True)
+    if existing != updated_years:
+        updated = compact({"schema_version": 1, "seasons": updated_years})
         with tempfile.TemporaryDirectory(dir=catalog_path.parent) as tmp:
             staged = Path(tmp) / "index.json"
             staged.write_bytes(updated)

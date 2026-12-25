@@ -108,6 +108,9 @@ class AnnualReviewTest(unittest.TestCase):
                 content["seasons"] = [x for x in content["seasons"] if (x if isinstance(x, int) else x["season"]) == 2026]
                 catalog.write_bytes(archive.compact(content))
             baseline = {name: tree_bytes(root / "data" / name / "2026") for name in ("archive", "replay")}
+            catalog_path = root / "data/replay/index.json"
+            catalog_path.write_bytes(catalog_path.read_bytes() + b"\n")
+            original_catalog_bytes = catalog_path.read_bytes()
             final, payload = fixture(root)
             for args in [("init", "-q"), ("add", "."), ("-c", "user.email=test@example.com",
                          "-c", "user.name=Test", "commit", "-qm", "synthetic data")]:
@@ -115,6 +118,7 @@ class AnnualReviewTest(unittest.TestCase):
             with patch.object(replay.requests, "get") as get:
                 replay.publish_pending(root)
                 get.assert_not_called()  # unarchived season must not be published
+            self.assertEqual(catalog_path.read_bytes(), original_catalog_bytes)
             self.assertFalse((root / "data/replay/2027").exists())
             self.assertTrue(archive.archive_completed(root, date(2027, 10, 1)))
             archive.write_catalog(root)
