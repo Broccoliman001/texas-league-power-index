@@ -1,0 +1,35 @@
+name: Validate full season lifecycle
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, phase-6-season-lifecycle]
+    paths:
+      - scripts/update_standings.py
+      - scripts/archive_completed_season.py
+      - scripts/replay_season.py
+      - scripts/test_season_lifecycle.py
+      - .github/workflows/update-standings.yml
+      - .github/workflows/validate-season-lifecycle.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/update_standings.py
+      - scripts/archive_completed_season.py
+      - scripts/replay_season.py
+      - scripts/test_season_lifecycle.py
+      - .github/workflows/update-standings.yml
+      - .github/workflows/validate-season-lifecycle.yml
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python scripts/test_season_lifecycle.py
+      - run: test -z "$(git status --porcelain -- data)"
