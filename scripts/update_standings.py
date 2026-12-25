@@ -135,11 +135,23 @@ TEAM_NAMES = {
     "Drillers": "Tulsa Drillers",
     "RockHounds": "Midland RockHounds",
     "Wind Surge": "Wichita Wind Surge",
+    "Turbo Tubs": "Wichita Turbo Tubs",
     "Hooks": "Corpus Christi Hooks",
     "Naturals": "Northwest Arkansas Naturals",
     "Sod Poodles": "Amarillo Sod Poodles",
     "Cardinals": "Springfield Cardinals",
+    "Springbirds": "Ozarks Springbirds",
     "Missions": "San Antonio Missions",
+}
+
+# Official rebrands for the 2027 season. Use the stable StatsAPI team ID
+# with the requested season, rather than trusting possibly stale labels
+# returned by different endpoints. Do not apply new names retrospectively.
+# https://www.mlb.com/milb/springfield/news/springfield-cardinals-rebrand-to-ozarks-springbirds
+# https://www.mlb.com/milb/wichita/news/the-wind-surge-to-officially-rebrand-as-the-turbo-tubs
+TEAM_NAMES_BY_SEASON = {
+    2026: {440: "Springfield Cardinals", 3898: "Wichita Wind Surge"},
+    2027: {440: "Ozarks Springbirds", 3898: "Wichita Turbo Tubs"},
 }
 
 
@@ -155,9 +167,9 @@ DIVISION_ID_KEYS = {
 TEAM_DIVISIONS_BY_ID = {
     574: "North",   # Arkansas Travelers
     1350: "North",  # Northwest Arkansas Naturals
-    440: "North",   # Springfield Cardinals
+    440: "North",   # Springfield Cardinals / Ozarks Springbirds
     260: "North",   # Tulsa Drillers
-    3898: "North",  # Wichita Wind Surge
+    3898: "North",  # Wichita Wind Surge / Wichita Turbo Tubs
     5368: "South",  # Amarillo Sod Poodles
     482: "South",   # Corpus Christi Hooks
     540: "South",   # Frisco RoughRiders
@@ -173,8 +185,10 @@ EXPECTED_DIVISIONS = {"North", "South"}
 # ---------------------------------------------------------------------------
 
 
-def normalize_team_name(name):
-    return TEAM_NAMES.get(name, name)
+def normalize_team_name(name, team_id=None, season=None):
+    return TEAM_NAMES_BY_SEASON.get(season, {}).get(
+        team_id, TEAM_NAMES.get(name, name)
+    )
 
 
 def format_record(record):
@@ -426,7 +440,7 @@ def resolve_active_half(today, calendar, regular, first, second, current):
     return active, method
 
 
-def build_standings_lookup(data):
+def build_standings_lookup(data, season=None):
     lookup = {}
 
     for division_record in data.get("records", []):
@@ -456,7 +470,8 @@ def build_standings_lookup(data):
             lookup[team_id] = {
                 "team_id": team_id,
                 "team": normalize_team_name(
-                    team_data.get("team", {}).get("name", "Unknown")
+                    team_data.get("team", {}).get("name", "Unknown"),
+                    team_id, season,
                 ),
                 "division": division_key,
                 "division_name": resolved_division_name,
@@ -864,10 +879,12 @@ def get_snapshot_view(snapshot, view_key):
 def get_snapshot_team_map(snapshot, view_key):
     view = get_snapshot_view(snapshot, view_key)
 
+    # Names are display labels, not franchise identities. Missing IDs
+    # fail closed rather than matching a possibly unrelated club by name.
     return {
-        team["team"]: team
+        team["team_id"]: team
         for team in view.get("teams", [])
-        if "team" in team
+        if type(team.get("team_id")) is int
     }
 
 
@@ -1112,6 +1129,7 @@ def get_completed_games(
     start_date,
     end_date,
 ):
+    season = int(str(start_date)[:4])
     completed_games = []
     seen_game_pks = set()
 
@@ -1191,12 +1209,14 @@ def get_completed_games(
                 "status": status.get("detailedState", "Final"),
                 "away_team_id": away_team_id,
                 "away_team": normalize_team_name(
-                    away_team_data.get("name", "Away")
+                    away_team_data.get("name", "Away"),
+                    away_team_id, season,
                 ),
                 "away_score": away_score,
                 "home_team_id": home_team_id,
                 "home_team": normalize_team_name(
-                    home_team_data.get("name", "Home")
+                    home_team_data.get("name", "Home"),
+                    home_team_id, season,
                 ),
                 "home_score": home_score,
             })
@@ -2083,7 +2103,7 @@ def apply_power_index(
             + weights["owp"] * opponent_strength_score
         )
 
-        previous_team = previous_team_map.get(team["team"])
+        previous_team = previous_team_map.get(team["team_id"])
         previous_smoothed_power_score = get_previous_smoothed_power(
             previous_team,
             raw_power_score,
@@ -2141,7 +2161,7 @@ def apply_power_index(
             compressed_power_score,
         )
 
-        comparison_team = comparison_team_map.get(team["team"])
+        comparison_team = comparison_team_map.get(team["team_id"])
         comparison_power_score = (
             comparison_team.get("power_score", compressed_power_score)
             if comparison_team else compressed_power_score
@@ -2214,15 +2234,15 @@ def apply_power_index(
     )
 
     comparison_rank_map = {
-        name: team.get("rank")
-        for name, team in comparison_team_map.items()
+        team_id: team.get("rank")
+        for team_id, team in comparison_team_map.items()
         if team.get("rank") is not None
     }
 
     for index, team in enumerate(teams, start=1):
         team["rank"] = index
 
-        comparison_rank = comparison_rank_map.get(team["team"])
+        comparison_rank = comparison_rank_map.get(team["team_id"])
 
         if comparison_rank is None:
             team["trend"] = "→"
@@ -2333,11 +2353,13 @@ def fetch_remaining_regular_season_games(
                 "abstract_state": abstract_state,
                 "away_team_id": away_team_id,
                 "away_team": normalize_team_name(
-                    away_team_data.get("name", "Away")
+                    away_team_data.get("name", "Away"),
+                    away_team_id, season,
                 ),
                 "home_team_id": home_team_id,
                 "home_team": normalize_team_name(
-                    home_team_data.get("name", "Home")
+                    home_team_data.get("name", "Home"),
+                    home_team_id, season,
                 ),
             })
 
@@ -3013,6 +3035,12 @@ def simulate_playoff_forecast(
         reused = dict(previous_forecast)
         reused["reused_previous_result"] = True
         reused["remaining_schedule"] = games_with_probabilities
+        # Refresh display labels even when the numerical simulation is cached.
+        # Do not mutate the previous snapshot or change deterministic odds.
+        reused["team_probabilities"] = {
+            key: {**row, "team": second_half_lookup.get(row.get("team_id"), {}).get("team", row.get("team"))}
+            for key, row in previous_forecast.get("team_probabilities", {}).items()
+        }
         print(
             "Playoff forecast inputs are unchanged; "
             "reusing previous deterministic simulation result."
@@ -3512,11 +3540,11 @@ if __name__ == "__main__":
     )
 
     regular_season_lookup = build_standings_lookup(
-        regular_season_data
+        regular_season_data, season
     )
-    first_half_lookup = build_standings_lookup(first_half_data)
-    second_half_lookup = build_standings_lookup(second_half_data)
-    current_half_lookup = build_standings_lookup(current_half_data)
+    first_half_lookup = build_standings_lookup(first_half_data, season)
+    second_half_lookup = build_standings_lookup(second_half_data, season)
+    current_half_lookup = build_standings_lookup(current_half_data, season)
 
     calendar = season_calendar(season)
     active_half, active_half_detection_method = resolve_active_half(

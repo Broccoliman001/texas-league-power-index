@@ -52,6 +52,74 @@ def build_views(prefix, teams):
 
 
 class UpdateTests(unittest.TestCase):
+    def test_season_specific_team_names_and_ids(self):
+        expected = {
+            2026: {440: "Springfield Cardinals", 3898: "Wichita Wind Surge"},
+            2027: {440: "Ozarks Springbirds", 3898: "Wichita Turbo Tubs"},
+        }
+        for season, names in expected.items():
+            for team_id, name in names.items():
+                # Both stale and new API labels must resolve by season/ID.
+                for label in ("Cardinals", "Springbirds", "Wind Surge", "Turbo Tubs", name, "Unknown"):
+                    self.assertEqual(live.normalize_team_name(label, team_id, season), name)
+                self.assertEqual(live.get_division_key(team_id=team_id), "North")
+            standings = {"records": [{"division": {"id": 241}, "teamRecords": [
+                {"team": {"id": 440, "name": "Cardinals"}, "wins": 0, "losses": 0},
+                {"team": {"id": 3898, "name": "Wind Surge"}, "wins": 0, "losses": 0},
+            ]}]}
+            lookup = live.build_standings_lookup(standings, season)
+            self.assertEqual({tid: row["team"] for tid, row in lookup.items()}, names)
+            # The schedule and standings must use identical display identities.
+            game = {"gamePk": 100, "gameType": "R", "gameDate": f"{season}-04-02T19:00:00Z",
+                    "status": {"abstractGameState": "Final", "detailedState": "Final"},
+                    "teams": {
+                        "away": {"team": {"id": 440, "name": "Cardinals"}, "score": 2},
+                        "home": {"team": {"id": 3898, "name": "Wind Surge"}, "score": 1},
+                    }}
+            payload = {"dates": [{"date": f"{season}-04-02", "games": [game]}]}
+            with patch.object(live.requests, "get") as get:
+                get.return_value.json.return_value = payload
+                completed = live.get_completed_games(set(names), f"{season}-01-01", f"{season}-04-02")
+                self.assertEqual((completed[0]["away_team"], completed[0]["home_team"]), (names[440], names[3898]))
+                game["status"] = {"abstractGameState": "Preview", "detailedState": "Scheduled"}
+                future = live.fetch_remaining_regular_season_games(set(names), f"{season}-04-02", season)
+                self.assertEqual((future[0]["away_team"], future[0]["home_team"]), (names[440], names[3898]))
+        self.assertEqual(live.normalize_team_name("Springbirds"), "Ozarks Springbirds")
+        self.assertEqual(live.normalize_team_name("Turbo Tubs"), "Wichita Turbo Tubs")
+        self.assertEqual(live.normalize_team_name("RoughRiders", 540, 2027), "Frisco RoughRiders")
+        # No season-specific override is applied to unrelated IDs or future years.
+        self.assertEqual(live.normalize_team_name("Other Club", 999, 2027), "Other Club")
+        self.assertEqual(live.normalize_team_name("New Club", 440, 2028), "New Club")
+
+    def test_renaming_does_not_reset_smoothing_or_weekly_trends(self):
+        teams = {440: {"team_id": 440, "team": "Springfield Cardinals", "division": "North"},
+                 3898: {"team_id": 3898, "team": "Wichita Wind Surge", "division": "North"}}
+        history = {tid: [] for tid in teams}
+        baseline = live.build_base_view_teams("overall", teams, {}, history)
+        game_fp = live.build_game_fingerprint("overall", history)
+        fp = live.build_input_fingerprint("overall", baseline, game_fp)
+        ranked, _ = live.apply_power_index("overall", baseline, fp, {}, {})
+        ranked[0].update({"smoothed_power_state": 70.0, "power_score": 65.0, "rank": 2})
+        ranked[1].update({"smoothed_power_state": 30.0, "power_score": 35.0, "rank": 1})
+        previous = {"model_version": live.POWER_MODEL_VERSION, "views": {
+            "overall": {"input_fingerprint": fp, "teams": ranked}}}
+        renamed = {tid: {**team, "team": live.normalize_team_name(team["team"], tid, 2027)}
+                   for tid, team in teams.items()}
+        current = live.build_base_view_teams("overall", renamed, {}, history)
+        new_fp = live.build_input_fingerprint("overall", current, game_fp)
+        self.assertEqual(fp, new_fp)
+        result, changed = live.apply_power_index("overall", current, new_fp, previous, previous)
+        self.assertFalse(changed)
+        self.assertEqual([(r["team_id"], r["team"], r["power_score"], r["trend"], r["power_delta"])
+                          for r in result],
+                         [(440, "Ozarks Springbirds", 65.0, "↑", 0.0),
+                          (3898, "Wichita Turbo Tubs", 35.0, "↓", 0.0)])
+        self.assertEqual(ranked[0]["team"], "Springfield Cardinals")
+        self.assertEqual(ranked[1]["team"], "Wichita Wind Surge")
+        # A name alone cannot accidentally retrieve a different franchise.
+        self.assertNotIn("Springfield Cardinals", live.get_snapshot_team_map(previous, "overall"))
+        self.assertNotIn(999, live.get_snapshot_team_map(previous, "overall"))
+
     def test_formula_version_and_archive(self):
         self.assertEqual(live.power_weights_for_view("recent"), {"diff": .60,"win_pct": .30,"owp": .10})
         for view in ("overall","first_half","second_half"):
@@ -100,6 +168,13 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(f["probability_scope"],"first_half_berth")
         self.assertEqual(f["remaining_active_half_games"],15)
         self.assertTrue(again["reused_previous_result"])
+        lookup[1]["team"] = "Renamed Club"
+        with patch.object(live,"PLAYOFF_FORECAST_SIMULATIONS",500):
+            relabeled=live.simulate_playoff_forecast(races,lookup,games,strengths,[],history["first_half"],"overall","half1",{"playoff_forecast":f})
+        self.assertTrue(relabeled["reused_previous_result"])
+        self.assertEqual(relabeled["team_probabilities"]["1"]["team"], "Renamed Club")
+        self.assertEqual(relabeled["team_probabilities"]["1"]["open_berth_probability"], f["team_probabilities"]["1"]["open_berth_probability"])
+        self.assertEqual(f["team_probabilities"]["1"]["team"], "Team 1")
         for race in races.values():
             self.assertAlmostEqual(sum(f["team_probabilities"][str(t["team_id"])]["open_berth_probability"] for t in race["eligible_teams"]),1)
         self.assertAlmostEqual(f["remaining_schedule"][0]["home_win_probability"],live.logistic(live.PLAYOFF_FORECAST_HOME_LOGIT))
