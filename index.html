@@ -1753,6 +1753,7 @@
 
   </div>
 
+  <script src="dashboard-state.js"></script>
   <script>
     const escapeHtml = value => {
       return String(value ?? "")
@@ -2212,6 +2213,13 @@
       const forecastSummary =
         document.getElementById("playoff-forecast-summary");
 
+      if (data.preseason_preview) {
+        playoffSummary.textContent = "Awaiting official season data";
+        forecastSummary.innerHTML = "";
+        playoffBody.innerHTML = '<p class="playoff-empty">Playoff forecasts begin when the official first-half schedule and standings are published. No preseason odds are calculated.</p>';
+        return;
+      }
+
       const validation = data.validation || {};
       const races =
         data.playoff_races &&
@@ -2457,12 +2465,15 @@
           ? " Each team's window is team-relative and may cover different calendar dates."
           : "";
 
-      context.textContent =
-        `${label}: ${description}${recentQualifier}`;
+      context.textContent = data.preseason_preview
+        ? `${label}: No completed games published. All clubs are shown alphabetically at neutral Power (50.0).`
+        : `${label}: ${description}${recentQualifier}`;
 
       if (tableNote) {
         tableNote.textContent =
-          activeViewKey === "recent"
+          data.preseason_preview
+            ? "Preseason preview — ranks, trends, winning percentage and opponent strength are unassigned until season data is available."
+            : activeViewKey === "recent"
             ? "Recent displays the same recency-weighted PCT, RS, RA, DIFF, and OWP inputs used by Recent Power. Record and L10 remain literal win-loss records. Hover over abbreviated column names for definitions."
             : "Supporting statistics use the same game window as the selected Power view. Hover over abbreviated column names for definitions.";
       }
@@ -2567,7 +2578,7 @@
           </td>
 
           <td>
-
+            ${data.preseason_preview ? "—" : `
             <span
               class="${escapeHtml(trendClass)}"
               aria-label="Rank trend ${escapeHtml(
@@ -2588,7 +2599,7 @@
               ${escapeHtml(
                 delta || "0.0"
               )}
-            </span>
+            </span>`}
 
           </td>
 
@@ -2724,7 +2735,7 @@
       if (!previousGames.length) {
         previousGamesBody.innerHTML = `
           <p class="loading-message">
-            No previous games are currently available.
+            ${data.preseason_preview ? "No regular-season games have been published." : "No previous games are currently available."}
           </p>
         `;
 
@@ -2790,7 +2801,7 @@
       ? "data/archive/" + archivedSeason + "/standings.json"
       : "data/standings.json";
     const fallbackCatalog = {"schema_version":1,"seasons":[{"season":2026,"source_commit":"308d4c8e50fdda11a67c045b8a29c42045ce5124"}]};
-    const catalogPromise = fetch("data/archive/index.json")
+    const catalogPromise = fetch("data/archive/index.json", {cache: "no-cache"})
       .then(response => {
         if (!response.ok) throw new Error("Archive index unavailable");
         return response.json();
@@ -2818,7 +2829,7 @@
       })
       .catch(() => { /* Keep the known 2026 review link. */ });
 
-    fetch(standingsPath)
+    fetch(standingsPath, archivedSeason ? {} : {cache: "no-cache"})
       .then(response => {
         if (!response.ok) {
           throw new Error(
@@ -2829,22 +2840,25 @@
         return response.json();
       })
       .then(data => catalogPromise.then(catalog => ({data, catalog})))
-      .then(({data, catalog}) => {
-        if (archivedSeason && Number(data.season) !== archivedSeason) {
-          throw new Error("Archive season does not match requested season.");
-        }
-        standingsData = data;
+      .then(({data: publishedData, catalog}) => {
         const archiveEntries = catalog.seasons.filter(entry =>
           Number.isInteger(entry.season) && entry.season >= 2000 && entry.season <= 2099
         );
-        const entry = archiveEntries.find(item => item.season === Number(data.season));
-        const isArchived = Boolean(archivedSeason || entry);
+        const state = TLPI_DASHBOARD.selectDashboardState(publishedData, archiveEntries, archivedSeason);
+        const data = state.data;
+        const entry = state.archiveEntry;
+        const isArchived = state.mode === "archive";
+        const isPreview = state.mode === "preview";
+        standingsData = data;
         const liveLink = document.getElementById("season-live");
         const linkList = document.getElementById("season-archive-links");
         linkList.replaceChildren();
         if (!archivedSeason) {
-          liveLink.textContent = isArchived ? "Current dashboard" : data.season + " Season";
+          liveLink.textContent = isPreview ? "Current dashboard" : data.season + " Season";
           liveLink.setAttribute("aria-current", "page");
+        } else {
+          liveLink.textContent = "Current dashboard";
+          liveLink.removeAttribute("aria-current");
         }
         for (const item of archiveEntries) {
           const link = document.createElement("a");
@@ -2854,7 +2868,12 @@
           linkList.appendChild(link);
         }
         const notice = document.getElementById("archive-notice");
-        if (isArchived) {
+        if (isPreview) {
+          notice.hidden = false;
+          notice.textContent = "Neutral preview, not live standings. " +
+            (data.preview.confirmed_setup ? "" : "Club list is based on the most recent archived season and is provisional. ") +
+            data.preview.previous_season + " results remain in the Archive and Season Review. Official season data will replace this preview automatically.";
+        } else if (isArchived) {
           notice.hidden = false;
           notice.textContent = data.season + " completed regular season · historical rankings; playoff race reflects regular-season qualification, not championship results.";
           if (entry && /^[0-9a-f]{40}$/.test(entry.source_commit || "")) {
@@ -2868,18 +2887,29 @@
 
         const recentWeights = data.power_formula?.weights_by_view?.recent || {diff: .50, win_pct: .25, owp: .25};
         document.getElementById("recent-formula-note").textContent =
-          "Overall and both half-season views use the weights above. Recent Power uses " +
-          formatWeightPercent(recentWeights.diff) + " run differential, " +
-          formatWeightPercent(recentWeights.win_pct) + " winning percentage, and " +
-          formatWeightPercent(recentWeights.owp) + " opponent strength.";
-        if (!isArchived && data.season_state?.no_completed_games) {
+          isPreview && !data.power_formula
+            ? "Season-specific Recent weights will be confirmed when official data is published."
+            : "Overall and both half-season views use the weights above. Recent Power uses " +
+              formatWeightPercent(recentWeights.diff) + " run differential, " +
+              formatWeightPercent(recentWeights.win_pct) + " winning percentage, and " +
+              formatWeightPercent(recentWeights.owp) + " opponent strength.";
+        if (!isArchived && !isPreview && data.season_state?.no_completed_games) {
           notice.hidden = false;
           notice.textContent = "Opening Day · No completed games yet. Power ratings are neutral; the first-half forecast reflects the schedule and baseline home field.";
         }
 
         const updated = new Date(data.last_updated);
 
-        if (!Number.isNaN(updated.getTime())) {
+        if (isPreview) {
+          const openingDay = data.preview.opening_day;
+          const dateLabel = openingDay ? new Date(openingDay + "T12:00:00Z").toLocaleDateString("en-US", {
+            month: "long", day: "numeric", year: "numeric", timeZone: "America/Chicago"
+          }) : null;
+          document.getElementById("last-updated").textContent =
+            data.preview.awaiting_official_data
+              ? data.season + " · Awaiting verified season data"
+              : data.season + " Preseason" + (dateLabel ? " · Opening Day: " + dateLabel : " · Awaiting official schedule");
+        } else if (!Number.isNaN(updated.getTime())) {
           document.getElementById("last-updated").textContent =
             `${isArchived ? "Archived snapshot" : "Last updated"}: ${updated.toLocaleString()}`;
         } else {

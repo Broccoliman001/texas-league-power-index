@@ -5,21 +5,25 @@ on:
     branches: [main, phase-5-season-review, phase-7-annual-reviews]
     paths:
       - index.html
+      - dashboard-state.js
       - history.html
       - history.css
       - history.js
       - data/replay/**
       - scripts/test_history*
+      - scripts/test_dashboard_state.js
       - .github/workflows/validate-history.yml
   pull_request:
     branches: [main]
     paths:
       - index.html
+      - dashboard-state.js
       - history.html
       - history.css
       - history.js
       - data/replay/**
       - scripts/test_history*
+      - scripts/test_dashboard_state.js
       - .github/workflows/validate-history.yml
 permissions:
   contents: read
@@ -31,7 +35,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test scripts/test_history_review.js
+      - run: node --test scripts/test_history_review.js scripts/test_dashboard_state.js
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

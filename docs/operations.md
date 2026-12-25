@@ -12,7 +12,7 @@ The [daily workflow](../.github/workflows/update-standings.yml) is scheduled for
 4. Publish standings, a daily snapshot, exact rating model source and source SHA-256. Calculate active-half playoff odds only when their inputs validate.
 5. Commit those outputs first. A separate replay step then verifies existing reviews and reconstructs any archived year that is missing its review. Commit newly verified review files and the catalog.
 
-During the offseason, the completed season remains available. The new season starts only once its official opening-day data is valid; old ratings, smoothing and trend state do not carry forward. The first-half view freezes at the official split boundary. Stable franchise IDs preserve team identity through name changes while archived views retain historical labels.
+During the offseason, the completed season remains available in Archive and Season Review. The current dashboard uses a read-only next-season preview after archival: neutral 50.0 ratings, 0–0 records, unassigned ranks and percentages, and no forecasts or previous results. Confirmed 2027 team names and Opening Day are reflected in the preview; for later seasons without confirmed setup, the latest club list is explicitly provisional. No generated data is changed. The real season starts only once its official opening-day data is valid and published; the browser then replaces placeholders with the official data, including valid opening-day forecasts. Old ratings, smoothing and trend state do not carry forward. The first-half view freezes at the official split boundary. Stable franchise IDs preserve team identity through name changes while archived views retain historical labels.
 
 ### Archived versus reconstructed data
 
@@ -61,7 +61,7 @@ python scripts/test_backtest_power.py
 python scripts/test_2027_update.py
 python scripts/test_annual_reviews.py
 python scripts/test_season_lifecycle.py
-node --test scripts/test_history_review.js
+node --test scripts/test_history_review.js scripts/test_dashboard_state.js
 ```
 
 The lifecycle suite runs the real updater against an isolated synthetic StatsAPI feed and a test clock, covering a full 690-game, two-half regular season, rainouts, schedule changes and doubleheaders, score corrections, API failures, clinches/ties, no-op updates, archive/replay integrity and neutral rollover. It is not a replay of actual future 2027 scores.
