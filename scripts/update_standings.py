@@ -429,14 +429,19 @@ def resolve_active_half(today, calendar, regular, first, second, current):
         return active, method
     day = today.isoformat()
     if calendar["opening_day"] <= day < calendar["second_half_start"]:
+        if total_team_games(second):
+            raise RuntimeError("Second-half results appeared before the verified calendar boundary")
         if not total_team_games(regular):
             return 1, "Opening Day calendar; no completed games"
-        if not total_team_games(second):
-            return 1, "Verified first-half calendar and current regular-season standings"
+        return 1, "Verified first-half calendar and current regular-season standings"
     if (day >= calendar["second_half_start"] and set(regular) == set(first) == set(second)
-            and total_team_games(first) > 0 and total_team_games(second) == 0
-            and records_match(regular, first)):
-        return 2, "Second-half calendar boundary; official second-half standings at zero"
+            and total_team_games(first) > 0
+            and all(regular[tid][stat] == first[tid][stat] + second[tid][stat]
+                    for tid in regular for stat in ("wins", "losses"))):
+        # Reconciled official split records and a verified boundary outweigh
+        # a stale currentHalf response, including on the zero-game transition.
+        return 2, ("Second-half calendar boundary; official second-half standings at zero"
+                   if not total_team_games(second) else "Verified second-half calendar and reconciled split standings")
     return active, method
 
 
@@ -612,6 +617,8 @@ def find_first_half_winners(first_half_lookup, active_half):
         winner = None
         source = None
 
+        if len(official_rows) > 1:
+            raise RuntimeError(f"Multiple first-half clinch markers in {division_key}")
         if official_rows:
             # First-half standings use the marker to identify the team that
             # secured the first-half berth.
@@ -735,6 +742,7 @@ def build_playoff_races(
             and first_half_winner is not None
         )
 
+        confirmed_open_berth_team_id = None
         if first_half_complete_waiting_for_second:
             eligible_rows = []
             race_status = "FIRST_HALF_CLINCHED"
@@ -751,10 +759,13 @@ def build_playoff_races(
                 if row.get("officially_clinched")
             ]
 
+            if active_half == 2 and len(eligible_clinched_rows) > 1:
+                raise RuntimeError(f"Multiple second-half clinch markers in {division_key}")
             if (
                 active_half == 2
                 and eligible_clinched_rows
             ):
+                confirmed_open_berth_team_id = eligible_clinched_rows[0]["team_id"]
                 # A marker on an eligible team can represent the secured
                 # second-half berth. The first-half champion has already
                 # been excluded, preventing its persistent asterisk from
@@ -787,6 +798,7 @@ def build_playoff_races(
                 else "unknown"
             ),
             "open_berth_leader": open_berth_leader,
+            "confirmed_open_berth_team_id": confirmed_open_berth_team_id,
             "eligible_teams": eligible_rows,
         }
 
@@ -811,13 +823,12 @@ def build_team_playoff_state(playoff_races):
         second_half_clinched = (
             race.get("race_status") == "SECOND_HALF_CLINCHED"
         )
-        open_berth_leader = race.get("open_berth_leader")
+        confirmed_id = race.get("confirmed_open_berth_team_id")
 
         for row in race.get("eligible_teams", []):
             row_has_second_half_berth = (
                 second_half_clinched
-                and open_berth_leader is not None
-                and row["team_id"] == open_berth_leader["team_id"]
+                and row["team_id"] == confirmed_id
             )
 
             state_by_team_id[row["team_id"]] = {
@@ -1141,7 +1152,7 @@ def get_completed_games(
 ):
     season = int(str(start_date)[:4])
     completed_games = []
-    seen_game_pks = set()
+    seen_game_pks = {}
 
     url = SCHEDULE_RANGE_URL.format(
         sport_id=SPORT_ID,
@@ -1168,9 +1179,6 @@ def get_completed_games(
 
         for game in date_block.get("games", []):
             game_pk = game.get("gamePk")
-
-            if game_pk in seen_game_pks:
-                continue
 
             status = game.get("status", {})
             abstract_state = status.get("abstractGameState", "")
@@ -1210,6 +1218,16 @@ def get_completed_games(
                 )
                 continue
 
+            if (type(game_pk) is not int or away_team_id == home_team_id
+                    or type(away_score) is not int or type(home_score) is not int
+                    or min(away_score, home_score) < 0):
+                raise RuntimeError(f"Invalid completed-game identity or score: {game_pk}")
+            identity = (away_team_id, home_team_id, away_score, home_score)
+            if game_pk in seen_game_pks:
+                if seen_game_pks[game_pk] != identity:
+                    raise RuntimeError(f"Conflicting completed scores or teams for game {game_pk}")
+                continue
+
             completed_games.append({
                 "game_pk": game_pk,
                 "game_date": date_block_date,
@@ -1231,7 +1249,7 @@ def get_completed_games(
                 "home_score": home_score,
             })
 
-            seen_game_pks.add(game_pk)
+            seen_game_pks[game_pk] = identity
 
     completed_games.sort(key=game_sort_key)
 
@@ -1731,8 +1749,12 @@ def official_stats_for_team(team_id, official_lookup, fallback_games):
         wins = official.get("wins", 0)
         losses = official.get("losses", 0)
         games = wins + losses
-        rs = official.get("runs_scored", 0)
-        ra = official.get("runs_allowed", 0)
+        # Missing optional run fields are not a literal score of zero.
+        # Completed schedule totals are independently reconciled with W/L.
+        fallback_stats = (calculate_team_game_stats(team_id, fallback_games)
+                          if raw.get("runsScored") is None or raw.get("runsAllowed") is None else {})
+        rs = official["runs_scored"] if raw.get("runsScored") is not None else fallback_stats["rs"]
+        ra = official["runs_allowed"] if raw.get("runsAllowed") is not None else fallback_stats["ra"]
 
         return {
             "wins": wins,
@@ -1755,7 +1777,7 @@ def official_stats_for_team(team_id, official_lookup, fallback_games):
                 if last10_record
                 else calculate_last_n_record(team_id, fallback_games)
             ),
-            "source": "official_standings",
+            "source": "official_record_schedule_runs" if fallback_stats else "official_standings",
         }
 
     stats = calculate_team_game_stats(team_id, fallback_games)
@@ -2023,12 +2045,12 @@ def validate_game_selection_against_official(
         # Only compare run totals when the standings endpoint provides them.
         raw = official.get("raw", {})
 
-        if "runsScored" in raw and calculated["rs"] != expected_rs:
+        if raw.get("runsScored") is not None and calculated["rs"] != expected_rs:
             mismatches.append(
                 f"RS {calculated['rs']} != {expected_rs}"
             )
 
-        if "runsAllowed" in raw and calculated["ra"] != expected_ra:
+        if raw.get("runsAllowed") is not None and calculated["ra"] != expected_ra:
             mismatches.append(
                 f"RA {calculated['ra']} != {expected_ra}"
             )
@@ -2412,7 +2434,7 @@ def validate_half_schedule(lookup, remaining, active_half, calendar, today, race
     for game in remaining:
         pk = game["game_pk"]
         a, h = game["away_team_id"], game["home_team_id"]
-        if pk in seen or a == h or a not in counts or h not in counts:
+        if type(pk) is not int or pk in seen or a == h or a not in counts or h not in counts:
             return "Active-half schedule contains an invalid or duplicate matchup."
         seen.add(pk)
         counts[a] += 1
@@ -2944,6 +2966,8 @@ def build_forecast_fingerprint(
         },
         "race_status": {division: [race.get("active_half"), race.get("race_status"),
                                       (race.get("clinched_team") or {}).get("team_id")]
+                                    + ([race["confirmed_open_berth_team_id"]]
+                                       if race.get("confirmed_open_berth_team_id") is not None else [])
                         for division, race in sorted(playoff_races.items())},
         "eligible_team_ids": {
             division: [
@@ -3105,19 +3129,9 @@ def simulate_playoff_forecast(
         if race.get("race_status") != "SECOND_HALF_CLINCHED":
             continue
 
-        clinched_row = next(
-            (
-                row
-                for row in race.get("eligible_teams", [])
-                if row.get("officially_clinched")
-            ),
-            race.get("open_berth_leader"),
-        )
-
-        if clinched_row:
-            clinched_open_berth_by_division[division] = (
-                clinched_row["team_id"]
-            )
+        confirmed_id = race.get("confirmed_open_berth_team_id")
+        if confirmed_id is not None:
+            clinched_open_berth_by_division[division] = confirmed_id
 
     for _ in range(simulation_count):
         simulated_wins = {
@@ -3510,8 +3524,9 @@ def attach_playoff_forecast_to_data(
 # ---------------------------------------------------------------------------
 
 
-if __name__ == "__main__":
-    run_now_utc = datetime.now(timezone.utc)
+def main(run_now_utc=None):
+    """Run the complete update; a supplied clock allows isolated lifecycle tests."""
+    run_now_utc = run_now_utc or datetime.now(timezone.utc)
     run_now_local = run_now_utc.astimezone(LEAGUE_TIMEZONE)
     today = run_now_local.date()
 
@@ -3552,6 +3567,13 @@ if __name__ == "__main__":
     regular_season_lookup = build_standings_lookup(
         regular_season_data, season
     )
+    # Ten API rows are not necessarily ten unique clubs. Never replace the
+    # last good snapshot with a partial league or invalid division alignment.
+    if (len(regular_season_lookup) != 10
+            or any(sum(row["division"] == division for row in regular_season_lookup.values()) != 5
+                   for division in EXPECTED_DIVISIONS)):
+        raise RuntimeError("Could not locate valid Texas League standings: expected ten unique clubs in two five-team divisions")
+
     first_half_lookup = build_standings_lookup(first_half_data, season)
     second_half_lookup = build_standings_lookup(second_half_data, season)
     current_half_lookup = build_standings_lookup(current_half_data, season)
@@ -3561,14 +3583,29 @@ if __name__ == "__main__":
         today, calendar, regular_season_lookup, first_half_lookup,
         second_half_lookup, current_half_lookup,
     )
-    if active_half == 1 and (
-        not first_half_lookup or (
-            calendar and today.isoformat() < calendar["second_half_start"]
-            and (set(first_half_lookup) != set(regular_season_lookup)
-                 or not records_match(first_half_lookup, regular_season_lookup))
-        )
+    if active_half == 1 and not total_team_games(second_half_lookup) and (
+        set(first_half_lookup) != set(regular_season_lookup)
+        or not records_match(first_half_lookup, regular_season_lookup)
     ):
         first_half_lookup = regular_season_lookup
+
+    all_ids = set(regular_season_lookup)
+    # At the known split boundary, require a complete second-half table even
+    # if its record is still 0–0. A delayed endpoint must not turn the clock
+    # backwards to a fictitious first-half race.
+    second_half_due = calendar and today.isoformat() >= calendar["second_half_start"]
+    if (active_half == 2 or second_half_due) and set(second_half_lookup) != all_ids:
+        raise RuntimeError("Incomplete secondHalf standings; preserving last verified snapshot")
+    if active_half not in (1, 2):
+        raise RuntimeError("Active half could not be verified; preserving last verified snapshot")
+    if active_half == 2 or second_half_due:
+        if set(first_half_lookup) != all_ids:
+            raise RuntimeError("Incomplete firstHalf standings; preserving last verified snapshot")
+        if any(regular_season_lookup[tid][stat] != first_half_lookup[tid][stat] + second_half_lookup[tid][stat]
+               for tid in all_ids for stat in ("wins", "losses")):
+            raise RuntimeError("Overall and half-season records do not reconcile; preserving last verified snapshot")
+        if active_half != 2:
+            raise RuntimeError("Second half could not be verified at the calendar boundary")
 
     first_half_winners = find_first_half_winners(
         first_half_lookup,
@@ -3677,6 +3714,11 @@ if __name__ == "__main__":
                 )
             )
 
+    if view_validation_warnings:
+        # An inconsistent completed ledger also contaminates OWP and Recent,
+        # not just the postseason forecast; retain the last verified ratings.
+        raise RuntimeError("Game results do not match official standings: " + "; ".join(view_validation_warnings))
+
     views = {}
 
     for view_key, config in VIEW_CONFIG.items():
@@ -3777,8 +3819,12 @@ if __name__ == "__main__":
     try:
         half_remaining_games = active_half_schedule(remaining_games, completed_games, active_half, calendar)
         forecast_issue = validate_half_schedule(active_lookup, half_remaining_games, active_half, calendar, today, playoff_races)
-        if view_validation_warnings:
-            forecast_issue = "Game results and official standings do not reconcile."
+        if (active_half == 2 and not half_remaining_games and not forecast_issue
+                and any(race.get("race_status") != "SECOND_HALF_CLINCHED" for race in playoff_races.values())):
+            # Do not label a season complete or convert a one-trial tiebreak
+            # prediction into a confirmed playoff berth without official
+            # second-half qualification markers.
+            forecast_issue = "Final second-half playoff berths are not officially confirmed."
     except ValueError as exc:
         half_remaining_games = []
         forecast_issue = str(exc)
@@ -4305,3 +4351,7 @@ if __name__ == "__main__":
         f"{len(completed_games)}"
     )
     print(f"Last updated: {output['last_updated']}")
+
+
+if __name__ == "__main__":
+    main()
